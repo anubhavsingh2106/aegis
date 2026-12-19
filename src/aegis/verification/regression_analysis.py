@@ -1,6 +1,8 @@
 
 import networkx as nx
 
+from aegis.verification.confidence import calculate_confidence
+
 
 def _classify_failure(
     failure: dict,
@@ -108,6 +110,13 @@ def correlate_failures(
                     "direct" if len(path) == 2 else "indirect"
                 )
 
+                confidence = calculate_confidence(
+                    failure_classification=classification,
+                    relationship=relationship,
+                    failure=failure,
+                    test_matched=True,
+                )
+
                 correlations.append(
                     {
                         "test": candidate["pytest_node_id"],
@@ -124,6 +133,9 @@ def correlate_failures(
                             f"dependency path to the changed function."
                         ),
                         "causality_confirmed": False,
+                        "confidence_score": confidence["confidence_score"],
+                        "confidence_level": confidence["confidence_level"],
+                        "confidence_evidence": confidence["confidence_evidence"],
                     }
                 )
 
