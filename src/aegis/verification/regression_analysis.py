@@ -2,13 +2,43 @@
 import networkx as nx
 
 
+def _classify_failure(
+    failure: dict,
+    baseline: dict,
+) -> str:
+    """Classify a changed-revision failure using baseline results."""
+
+    baseline_status = baseline.get("status")
+    test_name = failure.get("test", "")
+
+    baseline_failures = baseline.get("failures", [])
+
+    baseline_failed_tests = {
+        item.get("test", "")
+        for item in baseline_failures
+    }
+
+    if baseline_status == "passed":
+        return "new_failure"
+
+    if (
+        baseline_status == "failed"
+        and test_name in baseline_failed_tests
+    ):
+        return "pre_existing_failure"
+
+    return "unverified_failure"
+
+
 def correlate_failures(
     impact_report: dict,
     verification: dict,
 ) -> dict:
-    """Connect failed tests to changed functions through dependency paths."""
+    """Connect failures to changed functions through dependency paths."""
 
     failures = verification.get("changed", {}).get("failures", [])
+    baseline = verification.get("baseline", {})
+
     candidates = impact_report.get("candidate_tests", [])
     changed_functions = impact_report.get("changed_functions", [])
 
@@ -19,8 +49,18 @@ def correlate_failures(
 
     correlations = []
     unmatched_failures = []
+    failure_classifications = []
 
     for failure in failures:
+        classification = _classify_failure(failure, baseline)
+
+        failure_classifications.append(
+            {
+                "test": failure.get("test", ""),
+                "classification": classification,
+            }
+        )
+
         test_name = failure.get("test", "")
         traceback = failure.get("traceback", "").replace("\\", "/")
 
@@ -38,6 +78,7 @@ def correlate_failures(
             unmatched_failures.append(
                 {
                     "failure": failure,
+                    "classification": classification,
                     "reason": "Could not match failure to a discovered test.",
                 }
             )
@@ -77,6 +118,7 @@ def correlate_failures(
                         },
                         "dependency_path": path,
                         "relationship": relationship,
+                        "failure_classification": classification,
                         "evidence": (
                             f"The failed test has a {relationship} "
                             f"dependency path to the changed function."
@@ -91,6 +133,7 @@ def correlate_failures(
             unmatched_failures.append(
                 {
                     "failure": failure,
+                    "classification": classification,
                     "reason": (
                         "The test was discovered, but no dependency "
                         "path to a changed function was found."
@@ -109,4 +152,5 @@ def correlate_failures(
         "status": status,
         "correlations": correlations,
         "unmatched_failures": unmatched_failures,
+        "failure_classifications": failure_classifications,
     }

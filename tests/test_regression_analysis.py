@@ -36,21 +36,26 @@ def make_report():
     }
 
 
+def make_failure():
+    return {
+        "test": "test_calculate_total",
+        "failure_type": "assertion_error",
+        "expected": "20",
+        "actual": "12",
+        "traceback": "tests/test_pricing.py:5: AssertionError",
+    }
+
+
 def make_verification():
     return {
+        "baseline": {
+            "status": "passed",
+            "failures": [],
+        },
         "changed": {
-            "failures": [
-                {
-                    "test": "test_calculate_total",
-                    "failure_type": "assertion_error",
-                    "expected": "20",
-                    "actual": "12",
-                    "traceback": (
-                        "tests/test_pricing.py:5: AssertionError"
-                    ),
-                }
-            ]
-        }
+            "status": "failed",
+            "failures": [make_failure()],
+        },
     }
 
 
@@ -68,6 +73,7 @@ def test_correlates_failed_test_with_changed_function():
     assert correlation["relationship"] == "direct"
     assert correlation["changed_function"]["name"] == "calculate_total"
     assert correlation["causality_confirmed"] is False
+    assert correlation["failure_classification"] == "new_failure"
 
 
 def test_reports_missing_dependency_path():
@@ -81,10 +87,17 @@ def test_reports_missing_dependency_path():
 
     assert report["status"] == "uncorrelated"
     assert len(report["unmatched_failures"]) == 1
+    assert (
+        report["unmatched_failures"][0]["classification"]
+        == "new_failure"
+    )
 
 
 def test_reports_no_failures():
-    verification = {"changed": {"failures": []}}
+    verification = {
+        "baseline": {"status": "passed", "failures": []},
+        "changed": {"status": "passed", "failures": []},
+    }
 
     report = correlate_failures(
         make_report(),
@@ -93,3 +106,77 @@ def test_reports_no_failures():
 
     assert report["status"] == "no_failures"
     assert report["correlations"] == []
+
+
+def test_classifies_pre_existing_failure():
+    verification = {
+        "baseline": {
+            "status": "failed",
+            "failures": [make_failure()],
+        },
+        "changed": {
+            "status": "failed",
+            "failures": [make_failure()],
+        },
+    }
+
+    report = correlate_failures(
+        make_report(),
+        verification,
+    )
+
+    assert (
+        report["failure_classifications"][0]["classification"]
+        == "pre_existing_failure"
+    )
+
+    assert (
+        report["correlations"][0]["failure_classification"]
+        == "pre_existing_failure"
+    )
+
+
+def test_classifies_failure_as_unverified_when_baseline_is_unknown():
+    verification = {
+        "baseline": {
+            "status": "error",
+            "failures": [],
+        },
+        "changed": {
+            "status": "failed",
+            "failures": [make_failure()],
+        },
+    }
+
+    report = correlate_failures(
+        make_report(),
+        verification,
+    )
+
+    assert (
+        report["failure_classifications"][0]["classification"]
+        == "unverified_failure"
+    )
+
+
+def test_classifies_failure_as_unverified_when_baseline_test_is_missing():
+    verification = {
+        "baseline": {
+            "status": "failed",
+            "failures": [],
+        },
+        "changed": {
+            "status": "failed",
+            "failures": [make_failure()],
+        },
+    }
+
+    report = correlate_failures(
+        make_report(),
+        verification,
+    )
+
+    assert (
+        report["failure_classifications"][0]["classification"]
+        == "unverified_failure"
+    )
