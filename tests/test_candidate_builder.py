@@ -1,0 +1,136 @@
+
+from aegis.ai.candidate_builder import build_hypothesis_candidates
+
+
+def make_impact_report():
+    return {
+        "changed_functions": [
+            {
+                "id": "pricing.py:calculate_total:1",
+                "name": "calculate_total",
+                "file": "pricing.py",
+            }
+        ],
+        "potentially_affected_callers": [
+            {
+                "id": "pricing.py:checkout:5",
+                "name": "checkout",
+                "file": "pricing.py",
+            }
+        ],
+        "candidate_tests": [
+            {
+                "id": "tests/test_pricing.py:test_calculate_total:4",
+                "pytest_node_id": (
+                    "tests/test_pricing.py::test_calculate_total"
+                ),
+            }
+        ],
+        "graph": {
+            "edges": [
+                {
+                    "caller": "tests/test_pricing.py:test_calculate_total:4",
+                    "callee": "pricing.py:checkout:5",
+                },
+                {
+                    "caller": "pricing.py:checkout:5",
+                    "callee": "pricing.py:calculate_total:1",
+                },
+            ]
+        },
+    }
+
+
+def test_builds_impact_based_hypothesis():
+    result = build_hypothesis_candidates(make_impact_report())
+
+    assert len(result) == 1
+    assert result[0]["changed_function"] == (
+        "pricing.py:calculate_total:1"
+    )
+    assert result[0]["affected_function"] == "pricing.py:checkout:5"
+    assert result[0]["status"] == "unverified"
+
+
+def test_includes_linked_validation_test():
+    result = build_hypothesis_candidates(make_impact_report())
+
+    assert result[0]["validation_tests"] == [
+        "tests/test_pricing.py::test_calculate_total"
+    ]
+
+
+def test_returns_empty_when_no_linked_tests_exist():
+    report = make_impact_report()
+    report["candidate_tests"] = []
+
+    result = build_hypothesis_candidates(report)
+
+    assert result == []
+
+
+def test_returns_empty_when_no_affected_callers_exist():
+    report = make_impact_report()
+    report["potentially_affected_callers"] = []
+
+    result = build_hypothesis_candidates(report)
+
+    assert result == []
+
+
+def test_adds_failure_backed_hypothesis():
+    regression_analysis = {
+        "correlations": [
+            {
+                "test": "tests/test_pricing.py::test_calculate_total",
+                "changed_function": {
+                    "id": "pricing.py:calculate_total:1"
+                },
+                "relationship": "direct",
+                "failure_classification": "new_failure",
+                "evidence": "Direct dependency path found.",
+            }
+        ]
+    }
+
+    result = build_hypothesis_candidates(
+        make_impact_report(),
+        regression_analysis,
+    )
+
+    assert len(result) == 1
+    assert result[0]["affected_function"] == (
+        "tests/test_pricing.py::test_calculate_total"
+    )
+    assert result[0]["validation_tests"] == [
+        "tests/test_pricing.py::test_calculate_total"
+    ]
+
+
+def test_does_not_duplicate_failure_and_impact_hypotheses():
+    regression_analysis = {
+        "correlations": [
+            {
+                "test": "tests/test_pricing.py::test_calculate_total",
+                "changed_function": {
+                    "id": "pricing.py:calculate_total:1"
+                },
+                "relationship": "direct",
+                "failure_classification": "new_failure",
+                "evidence": "Direct dependency path found.",
+            }
+        ]
+    }
+
+    result = build_hypothesis_candidates(
+        make_impact_report(),
+        regression_analysis,
+    )
+
+    assert len(result) == 1
+
+
+def test_impact_hypothesis_stays_unverified():
+    result = build_hypothesis_candidates(make_impact_report())
+
+    assert result[0]["status"] == "unverified"

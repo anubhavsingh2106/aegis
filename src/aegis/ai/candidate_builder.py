@@ -1,0 +1,146 @@
+
+import networkx as nx
+
+
+def build_hypothesis_candidates(
+    impact_report: dict,
+    regression_analysis: dict | None = None,
+) -> list[dict]:
+    """Build evidence-backed hypothesis candidates from Aegis reports."""
+
+    candidates = []
+    seen = set()
+
+    graph = nx.DiGraph()
+
+    for edge in impact_report.get("graph", {}).get("edges", []):
+        graph.add_edge(edge["caller"], edge["callee"])
+
+    changed_functions = impact_report.get("changed_functions", [])
+    affected_callers = impact_report.get(
+        "potentially_affected_callers",
+        [],
+    )
+    candidate_tests = impact_report.get("candidate_tests", [])
+
+    correlations = (
+        regression_analysis or {}
+    ).get("correlations", [])
+
+    correlated_pairs = {
+        (
+            correlation.get("changed_function", {}).get("id"),
+            correlation.get("test"),
+        )
+        for correlation in correlations
+        if correlation.get("changed_function", {}).get("id")
+        and correlation.get("test")
+    }
+
+    for changed in changed_functions:
+        changed_id = changed.get("id")
+
+        if not changed_id:
+            continue
+
+        linked_tests = []
+
+        for test in candidate_tests:
+            test_id = test.get("id")
+            pytest_node_id = test.get("pytest_node_id")
+
+            if (
+                test_id in graph
+                and changed_id in graph
+                and pytest_node_id
+                and nx.has_path(graph, test_id, changed_id)
+            ):
+                linked_tests.append(pytest_node_id)
+
+        for affected in affected_callers:
+            affected_id = affected.get("id")
+
+            if not affected_id:
+                continue
+
+            key = (changed_id, affected_id)
+
+            if key in seen:
+                continue
+
+            seen.add(key)
+
+            relevant_tests = [
+                test_name
+                for test_name in linked_tests
+                if (changed_id, test_name) not in correlated_pairs
+            ]
+
+            if not relevant_tests:
+                continue
+
+            candidates.append(
+                {
+                    "hypothesis": (
+                        f"Changes in {changed_id} may affect "
+                        f"the behavior of {affected_id}."
+                    ),
+                    "changed_function": changed_id,
+                    "affected_function": affected_id,
+                    "potential_impact": (
+                        "Downstream behavior may change because "
+                        "an affected function depends on changed code."
+                    ),
+                    "evidence": [
+                        f"Changed function: {changed_id}",
+                        f"Potentially affected caller: {affected_id}",
+                    ],
+                    "validation_tests": relevant_tests,
+                    "status": "unverified",
+                }
+            )
+
+    for correlation in correlations:
+        changed = correlation.get("changed_function", {})
+        changed_id = changed.get("id")
+        test_name = correlation.get("test")
+
+        if not changed_id or not test_name:
+            continue
+
+        key = (changed_id, test_name)
+
+        if key in seen:
+            continue
+
+        seen.add(key)
+
+        candidates.append(
+            {
+                "hypothesis": (
+                    f"The failure in {test_name} may be related "
+                    f"to changes in {changed_id}."
+                ),
+                "changed_function": changed_id,
+                "affected_function": test_name,
+                "potential_impact": (
+                    "A test failure is correlated with a changed "
+                    "function through the dependency graph."
+                ),
+                "evidence": [
+                    correlation.get("evidence", ""),
+                    (
+                        "Failure classification: "
+                        f"{correlation.get('failure_classification', 'unknown')}"
+                    ),
+                    (
+                        "Dependency relationship: "
+                        f"{correlation.get('relationship', 'unknown')}"
+                    ),
+                ],
+                "validation_tests": [test_name],
+                "status": "unverified",
+            }
+        )
+
+    return candidates
