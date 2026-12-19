@@ -1,6 +1,7 @@
 
 import pytest
 
+from aegis.ai.generator import prepare_approved_hypothesis_preview
 from aegis.ai.outbound import (
     create_outbound_approval,
     inspect_outbound_context,
@@ -222,3 +223,75 @@ def test_replayed_approval_cannot_call_provider(tmp_path):
 
     # The provider must not receive the second request.
     assert provider.calls == 1
+
+def test_generated_candidates_reach_provider_only_after_approval(
+    tmp_path,
+):
+    impact_report = {
+        "changed_functions": [
+            {
+                "id": "pricing.py:calculate_total:1",
+                "name": "calculate_total",
+                "file": "pricing.py",
+            }
+        ],
+        "potentially_affected_callers": [
+            {
+                "id": "pricing.py:checkout:5",
+                "name": "checkout",
+                "file": "pricing.py",
+            }
+        ],
+        "candidate_tests": [
+            {
+                "id": "tests/test_pricing.py:test_calculate_total:4",
+                "pytest_node_id": (
+                    "tests/test_pricing.py::test_calculate_total"
+                ),
+            }
+        ],
+        "graph": {
+            "edges": [
+                {
+                    "caller": (
+                        "tests/test_pricing.py:test_calculate_total:4"
+                    ),
+                    "callee": "pricing.py:checkout:5",
+                },
+                {
+                    "caller": "pricing.py:checkout:5",
+                    "callee": "pricing.py:calculate_total:1",
+                },
+            ]
+        },
+    }
+
+    preview = prepare_approved_hypothesis_preview(
+        impact_report,
+        make_package(),
+    )
+
+    provider = FakeProvider()
+    adapter = make_adapter(provider, tmp_path)
+
+    # Preparing the preview must not call the provider.
+    assert provider.calls == 0
+
+    candidates = preview["payload"]["hypothesis_candidates"]
+
+    assert len(candidates) == 1
+    assert candidates[0]["status"] == "unverified"
+
+    # Explicitly approve the exact inspected payload.
+    approval = create_outbound_approval(
+        preview,
+        user_confirmed=True,
+        signing_key=TEST_KEY,
+    )
+
+    result = adapter.generate(preview, approval)
+
+    assert provider.calls == 1
+    assert len(result) == 1
+
+    assert result[0].status == "unverified"

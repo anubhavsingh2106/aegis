@@ -320,3 +320,104 @@ def test_unapproved_payload_cannot_be_consumed(tmp_path):
     )
 
     assert not store.exists() or store.stat().st_size > 0
+
+def sample_hypothesis_candidate():
+    return {
+        "hypothesis": "Order totals may be calculated incorrectly.",
+        "changed_function": "pricing.py:calculate_total",
+        "affected_function": "pricing.py:checkout",
+        "potential_impact": "Incorrect order amounts.",
+        "evidence": [
+            "checkout calls calculate_total",
+            'API_KEY = "candidate-secret-value"',
+        ],
+        "validation_tests": [
+            "tests/test_pricing.py::test_calculate_total",
+        ],
+        "status": "unverified",
+    }
+
+
+def test_preview_includes_hypothesis_candidates():
+    package = sample_package()
+    package["hypothesis_candidates"] = [
+        sample_hypothesis_candidate()
+    ]
+
+    preview = inspect_outbound_context(package)
+
+    candidates = preview["payload"]["hypothesis_candidates"]
+
+    assert len(candidates) == 1
+    assert candidates[0]["changed_function"] == (
+        "pricing.py:calculate_total"
+    )
+    assert candidates[0]["status"] == "unverified"
+
+
+def test_preview_redacts_secrets_in_hypothesis_candidates():
+    package = sample_package()
+    package["hypothesis_candidates"] = [
+        sample_hypothesis_candidate()
+    ]
+
+    preview = inspect_outbound_context(package)
+
+    evidence = preview["payload"]["hypothesis_candidates"][0]["evidence"]
+
+    assert "candidate-secret-value" not in evidence[1]
+    assert "[REDACTED]" in evidence[1]
+
+
+def test_modified_hypothesis_candidate_invalidates_approval():
+    package = sample_package()
+    package["hypothesis_candidates"] = [
+        sample_hypothesis_candidate()
+    ]
+
+    preview = inspect_outbound_context(package)
+
+    approval = create_outbound_approval(
+        preview,
+        user_confirmed=True,
+        signing_key=TEST_KEY,
+    )
+
+    preview["payload"]["hypothesis_candidates"][0]["status"] = (
+        "modified"
+    )
+
+    assert not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+    )
+
+
+def test_preview_rejects_invalid_hypothesis_candidates():
+    package = sample_package()
+    package["hypothesis_candidates"] = "invalid"
+
+    with pytest.raises(TypeError):
+        inspect_outbound_context(package)
+
+
+def test_preview_rejects_incomplete_hypothesis_candidate():
+    package = sample_package()
+    package["hypothesis_candidates"] = [
+        {"hypothesis": "Incomplete candidate"}
+    ]
+
+    with pytest.raises(ValueError, match="fields"):
+        inspect_outbound_context(package)
+
+
+def test_preview_rejects_invalid_candidate_evidence():
+    candidate = sample_hypothesis_candidate()
+    candidate["evidence"] = "not-a-list"
+
+    package = sample_package()
+    package["hypothesis_candidates"] = [candidate]
+
+    with pytest.raises(TypeError, match="evidence"):
+        inspect_outbound_context(package)

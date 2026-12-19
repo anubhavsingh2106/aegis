@@ -33,6 +33,88 @@ def payload_fingerprint(payload: dict[str, Any]) -> str:
         canonical_payload.encode("utf-8")
     ).hexdigest()
 
+def _sanitize_hypothesis_candidates(
+    candidates: list,
+) -> list[dict[str, Any]]:
+    """Validate and redact structured hypothesis candidates."""
+
+    if not isinstance(candidates, list):
+        raise TypeError(
+            "Invalid context package: hypothesis_candidates must be a list"
+        )
+
+    required_fields = {
+        "hypothesis",
+        "changed_function",
+        "affected_function",
+        "potential_impact",
+        "evidence",
+        "validation_tests",
+        "status",
+    }
+
+    safe_candidates = []
+
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            raise TypeError(
+                "Invalid context package: invalid hypothesis candidate"
+            )
+
+        if set(candidate) != required_fields:
+            raise ValueError(
+                "Invalid hypothesis candidate fields"
+            )
+
+        for field in (
+            "hypothesis",
+            "changed_function",
+            "affected_function",
+            "potential_impact",
+            "status",
+        ):
+            if not isinstance(candidate[field], str):
+                raise TypeError(
+                    f"Invalid hypothesis candidate: {field} must be a string"
+                )
+
+        for field in ("evidence", "validation_tests"):
+            if (
+                not isinstance(candidate[field], list)
+                or not all(
+                    isinstance(item, str)
+                    for item in candidate[field]
+                )
+            ):
+                raise TypeError(
+                    f"Invalid hypothesis candidate: {field} must be a list of strings"
+                )
+
+        safe_candidates.append(
+            {
+                "hypothesis": redact_secrets(candidate["hypothesis"]),
+                "changed_function": redact_secrets(
+                    candidate["changed_function"]
+                ),
+                "affected_function": redact_secrets(
+                    candidate["affected_function"]
+                ),
+                "potential_impact": redact_secrets(
+                    candidate["potential_impact"]
+                ),
+                "evidence": [
+                    redact_secrets(item)
+                    for item in candidate["evidence"]
+                ],
+                "validation_tests": [
+                    redact_secrets(item)
+                    for item in candidate["validation_tests"]
+                ],
+                "status": redact_secrets(candidate["status"]),
+            }
+        )
+
+    return safe_candidates
 
 def inspect_outbound_context(
     package: dict[str, Any],
@@ -70,12 +152,17 @@ def inspect_outbound_context(
             }
         )
 
+    safe_candidates = _sanitize_hypothesis_candidates(
+        package.get("hypothesis_candidates", [])
+    )
+
     payload = {
         "schema_version": 1,
         "repository": package.get("repository"),
         "base_revision": package.get("base_revision"),
         "head_revision": package.get("head_revision"),
         "snippets": safe_snippets,
+        "hypothesis_candidates": safe_candidates,
     }
 
     return {

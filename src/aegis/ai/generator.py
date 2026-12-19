@@ -1,8 +1,9 @@
 
-from typing import Protocol
+from typing import Any, Protocol
 
 from aegis.ai.candidate_builder import build_hypothesis_candidates
 from aegis.ai.hypotheses import FailureHypothesis
+from aegis.ai.outbound import inspect_outbound_context
 
 
 class HypothesisGenerator(Protocol):
@@ -13,6 +14,18 @@ class HypothesisGenerator(Protocol):
         context: dict,
     ) -> list[FailureHypothesis]:
         """Generate hypotheses from an approved context package."""
+        ...
+
+
+class ApprovedHypothesisAdapter(Protocol):
+    """Interface for secure, approval-controlled AI generation."""
+
+    def generate(
+        self,
+        preview: dict[str, Any],
+        approval: dict[str, Any],
+    ) -> list[FailureHypothesis]:
+        """Generate hypotheses using an approved outbound preview."""
         ...
 
 
@@ -55,3 +68,50 @@ def generate_hypotheses(
             "hypothesis_candidates": candidates,
         }
     )
+
+
+def generate_approved_hypotheses(
+    preview: dict[str, Any],
+    approval: dict[str, Any],
+    adapter: ApprovedHypothesisAdapter,
+) -> list[FailureHypothesis]:
+    """Generate hypotheses through the secure approval-controlled adapter."""
+
+    if not isinstance(preview, dict):
+        raise TypeError("Preview must be a dictionary")
+
+    if not isinstance(approval, dict):
+        raise TypeError("Approval must be a dictionary")
+
+    if not callable(getattr(adapter, "generate", None)):
+        raise TypeError(
+            "Adapter must implement the approved generation interface"
+        )
+
+    return adapter.generate(preview, approval)
+
+
+def prepare_approved_hypothesis_preview(
+    impact_report: dict,
+    context_package: dict[str, Any],
+    regression_analysis: dict | None = None,
+) -> dict[str, Any]:
+    """Prepare an inspected preview containing evidence-backed candidates."""
+
+    if not isinstance(impact_report, dict):
+        raise TypeError("Impact report must be a dictionary")
+
+    if not isinstance(context_package, dict):
+        raise TypeError("Context package must be a dictionary")
+
+    candidates = build_hypothesis_candidates(
+        impact_report,
+        regression_analysis,
+    )
+
+    package = {
+        **context_package,
+        "hypothesis_candidates": candidates,
+    }
+
+    return inspect_outbound_context(package)

@@ -3,7 +3,9 @@ import pytest
 
 from aegis.ai.generator import (
     LocalHypothesisGenerator,
+    generate_approved_hypotheses,
     generate_hypotheses,
+    prepare_approved_hypothesis_preview,
 )
 from aegis.ai.hypotheses import FailureHypothesis
 
@@ -131,3 +133,151 @@ def test_local_generator_still_validates_candidates():
         generator.generate({
             "hypothesis_candidates": [candidate],
         })
+
+
+def test_approved_generation_uses_secure_adapter():
+    expected = FailureHypothesis.from_dict(make_candidate())
+
+    class FakeAdapter:
+        def generate(self, preview, approval):
+            assert preview["payload"]["repository"] == "demo"
+            assert approval["approved"] is True
+            return [expected]
+
+    preview = {
+        "payload": {
+            "repository": "demo",
+        }
+    }
+    approval = {
+        "approved": True,
+    }
+
+    result = generate_approved_hypotheses(
+        preview,
+        approval,
+        FakeAdapter(),
+    )
+
+    assert result == [expected]
+
+
+def test_approved_generation_rejects_invalid_preview():
+    class FakeAdapter:
+        def generate(self, preview, approval):
+            pytest.fail("Adapter must not be called")
+
+    with pytest.raises(TypeError, match="Preview"):
+        generate_approved_hypotheses(
+            [],
+            {},
+            FakeAdapter(),
+        )
+
+
+def test_approved_generation_rejects_invalid_approval():
+    class FakeAdapter:
+        def generate(self, preview, approval):
+            pytest.fail("Adapter must not be called")
+
+    with pytest.raises(TypeError, match="Approval"):
+        generate_approved_hypotheses(
+            {},
+            [],
+            FakeAdapter(),
+        )
+
+
+def test_approved_generation_rejects_invalid_adapter():
+    with pytest.raises(TypeError, match="Adapter"):
+        generate_approved_hypotheses(
+            {},
+            {},
+            object(),
+        )
+
+
+def test_approved_generation_propagates_adapter_errors():
+    class FakeAdapter:
+        def generate(self, preview, approval):
+            raise PermissionError("Approval rejected")
+
+    with pytest.raises(PermissionError, match="Approval rejected"):
+        generate_approved_hypotheses(
+            {},
+            {},
+            FakeAdapter(),
+        )
+
+def test_prepares_preview_with_generated_candidates():
+    context_package = {
+        "repository": "demo",
+        "base_revision": "base123",
+        "head_revision": "head123",
+        "snippets": [],
+    }
+
+    preview = prepare_approved_hypothesis_preview(
+        make_impact_report(),
+        context_package,
+    )
+
+    assert preview["approved"] is False
+    assert preview["send_enabled"] is False
+
+    candidates = preview["payload"]["hypothesis_candidates"]
+
+    assert len(candidates) == 1
+    assert candidates[0]["status"] == "unverified"
+    assert candidates[0]["changed_function"] == (
+        "pricing.py:calculate_total:1"
+    )
+
+
+def test_prepared_preview_contains_regression_evidence():
+    regression = {
+        "correlations": [
+            {
+                "test": "tests/test_pricing.py::test_calculate_total",
+                "changed_function": {
+                    "id": "pricing.py:calculate_total:1"
+                },
+                "relationship": "direct",
+                "failure_classification": "new_failure",
+                "evidence": "Direct dependency path found.",
+            }
+        ]
+    }
+
+    preview = prepare_approved_hypothesis_preview(
+        make_impact_report(),
+        {
+            "repository": "demo",
+            "snippets": [],
+        },
+        regression,
+    )
+
+    candidates = preview["payload"]["hypothesis_candidates"]
+
+    assert len(candidates) == 1
+    assert candidates[0]["status"] == "unverified"
+    assert "Direct dependency path found." in (
+        candidates[0]["evidence"]
+    )
+
+
+def test_preview_preparation_rejects_invalid_impact_report():
+    with pytest.raises(TypeError, match="Impact report"):
+        prepare_approved_hypothesis_preview(
+            [],
+            {"snippets": []},
+        )
+
+
+def test_preview_preparation_rejects_invalid_context_package():
+    with pytest.raises(TypeError, match="Context package"):
+        prepare_approved_hypothesis_preview(
+            {},
+            [],
+        )
