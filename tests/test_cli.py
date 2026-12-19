@@ -1,24 +1,44 @@
+
 import json
 
 import pytest
 
 from aegis import cli
 
+TEST_SECRET = "aegis-test-secret-key-12345678901234567890"
+
 
 def sample_report():
     return {
         "changed_functions": [{"id": "f1"}],
-        "potentially_affected_callers": [{"id": "f2"}, {"id": "f3"}],
+        "potentially_affected_callers": [
+            {"id": "f2"},
+            {"id": "f3"},
+        ],
     }
 
 
 def test_analysis_only_skips_verification(tmp_path, monkeypatch):
     output = tmp_path / "report.json"
-    monkeypatch.setattr("sys.argv", [
-        "aegis", "demo", "--base", "base123",
-        "--verify-mode", "analysis-only", "--output", str(output),
-    ])
-    monkeypatch.setattr(cli, "analyze_impact", lambda *args: sample_report())
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "aegis",
+            "demo",
+            "--base",
+            "base123",
+            "--verify-mode",
+            "analysis-only",
+            "--output",
+            str(output),
+        ],
+    )
+    monkeypatch.setattr(
+        cli,
+        "analyze_impact",
+        lambda *args: sample_report(),
+    )
 
     def fail_if_called(*args, **kwargs):
         pytest.fail("Verification must not run in analysis-only mode")
@@ -32,10 +52,17 @@ def test_analysis_only_skips_verification(tmp_path, monkeypatch):
 
 
 def test_native_mode_requires_trust(monkeypatch):
-    monkeypatch.setattr("sys.argv", [
-        "aegis", "demo", "--base", "base123",
-        "--verify-mode", "native",
-    ])
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "aegis",
+            "demo",
+            "--base",
+            "base123",
+            "--verify-mode",
+            "native",
+        ],
+    )
 
     with pytest.raises(SystemExit) as exc:
         cli.main()
@@ -45,11 +72,24 @@ def test_native_mode_requires_trust(monkeypatch):
 
 def test_docker_remains_default(tmp_path, monkeypatch):
     output = tmp_path / "report.json"
-    monkeypatch.setattr("sys.argv", [
-        "aegis", "demo", "--base", "base123",
-        "--verify", "--output", str(output),
-    ])
-    monkeypatch.setattr(cli, "analyze_impact", lambda *args: sample_report())
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "aegis",
+            "demo",
+            "--base",
+            "base123",
+            "--verify",
+            "--output",
+            str(output),
+        ],
+    )
+    monkeypatch.setattr(
+        cli,
+        "analyze_impact",
+        lambda *args: sample_report(),
+    )
 
     def fake_compare(repo, base, **kwargs):
         assert kwargs["mode"] == "docker"
@@ -68,12 +108,26 @@ def test_docker_remains_default(tmp_path, monkeypatch):
 
 def test_native_mode_passes_explicit_trust(tmp_path, monkeypatch):
     output = tmp_path / "report.json"
-    monkeypatch.setattr("sys.argv", [
-        "aegis", "demo", "--base", "base123",
-        "--verify-mode", "native", "--trust-repo",
-        "--output", str(output),
-    ])
-    monkeypatch.setattr(cli, "analyze_impact", lambda *args: sample_report())
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "aegis",
+            "demo",
+            "--base",
+            "base123",
+            "--verify-mode",
+            "native",
+            "--trust-repo",
+            "--output",
+            str(output),
+        ],
+    )
+    monkeypatch.setattr(
+        cli,
+        "analyze_impact",
+        lambda *args: sample_report(),
+    )
 
     def fake_compare(repo, base, **kwargs):
         assert kwargs["mode"] == "native"
@@ -138,7 +192,10 @@ def test_inspect_context_adds_preview_to_report(tmp_path, monkeypatch):
     assert len(result["context_package"]["snippets"]) == 1
 
 
-def test_inspect_context_redacts_secrets_in_report(tmp_path, monkeypatch):
+def test_inspect_context_redacts_secrets_in_report(
+    tmp_path,
+    monkeypatch,
+):
     output = tmp_path / "report.json"
 
     report_data = {
@@ -219,12 +276,14 @@ def test_inspect_context_does_not_send_data(tmp_path, monkeypatch):
     assert preview["approval_required"] is True
 
 
-def test_cli_creates_approval_after_explicit_confirmation(
+def test_cli_creates_signed_approval_after_explicit_confirmation(
     tmp_path,
     monkeypatch,
 ):
     output = tmp_path / "report.json"
     approval_output = tmp_path / "approval.json"
+
+    monkeypatch.setenv("AEGIS_APPROVAL_SECRET", TEST_SECRET)
 
     monkeypatch.setattr(
         "sys.argv",
@@ -260,6 +319,9 @@ def test_cli_creates_approval_after_explicit_confirmation(
 
     assert report["outbound_preview"]["approved"] is False
     assert approval["approved"] is True
+    assert approval["approval_version"] == 2
+    assert approval["approval_id"]
+    assert approval["signature"]
     assert (
         approval["payload_sha256"]
         == report["outbound_preview"]["payload_sha256"]
@@ -272,6 +334,8 @@ def test_cli_does_not_create_approval_without_confirmation(
 ):
     output = tmp_path / "report.json"
     approval_output = tmp_path / "approval.json"
+
+    monkeypatch.setenv("AEGIS_APPROVAL_SECRET", TEST_SECRET)
 
     monkeypatch.setattr(
         "sys.argv",
@@ -301,4 +365,45 @@ def test_cli_does_not_create_approval_without_confirmation(
     cli.main()
 
     assert output.exists()
+    assert not approval_output.exists()
+
+
+def test_cli_rejects_missing_signing_secret(
+    tmp_path,
+    monkeypatch,
+):
+    output = tmp_path / "report.json"
+    approval_output = tmp_path / "approval.json"
+
+    monkeypatch.delenv("AEGIS_APPROVAL_SECRET", raising=False)
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "aegis",
+            "demo",
+            "--base",
+            "base123",
+            "--inspect-context",
+            "--approve-context",
+            "--output",
+            str(output),
+            "--approval-output",
+            str(approval_output),
+        ],
+    )
+    monkeypatch.setattr(
+        cli,
+        "analyze_impact",
+        lambda *args: sample_report(),
+    )
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda prompt: "APPROVE",
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 1
     assert not approval_output.exists()

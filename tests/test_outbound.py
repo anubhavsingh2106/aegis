@@ -1,12 +1,17 @@
 
+import time
+
 import pytest
 
 from aegis.ai.outbound import (
+    consume_outbound_approval,
     create_outbound_approval,
     inspect_outbound_context,
     payload_fingerprint,
     verify_outbound_approval,
 )
+
+TEST_KEY = b"aegis-test-signing-key-1234567890"
 
 
 def sample_package():
@@ -26,6 +31,18 @@ def sample_package():
             }
         ],
     }
+
+
+def approved_preview():
+    preview = inspect_outbound_context(sample_package())
+
+    approval = create_outbound_approval(
+        preview,
+        user_confirmed=True,
+        signing_key=TEST_KEY,
+    )
+
+    return preview, approval
 
 
 def test_preview_requires_approval():
@@ -54,17 +71,13 @@ def test_preview_contains_only_selected_snippets():
 
 
 def test_preview_rejects_invalid_snippets():
-    package = {"snippets": "invalid"}
-
     with pytest.raises(TypeError):
-        inspect_outbound_context(package)
+        inspect_outbound_context({"snippets": "invalid"})
 
 
 def test_preview_rejects_invalid_source():
-    package = {"snippets": [{"source": 123}]}
-
     with pytest.raises(TypeError):
-        inspect_outbound_context(package)
+        inspect_outbound_context({"snippets": [{"source": 123}]})
 
 
 def test_payload_fingerprint_is_deterministic():
@@ -88,45 +101,145 @@ def test_approval_requires_explicit_confirmation():
         create_outbound_approval(
             preview,
             user_confirmed=False,
+            signing_key=TEST_KEY,
         )
 
 
-def test_approval_is_bound_to_payload():
+def test_approval_requires_strong_signing_key():
     preview = inspect_outbound_context({"snippets": []})
 
-    approval = create_outbound_approval(
-        preview,
-        user_confirmed=True,
-    )
+    with pytest.raises(ValueError, match="32 bytes"):
+        create_outbound_approval(
+            preview,
+            user_confirmed=True,
+            signing_key=b"short",
+        )
+
+
+def test_approval_is_signed_and_valid():
+    preview, approval = approved_preview()
 
     assert approval["approved"] is True
-    assert verify_outbound_approval(preview, approval) is True
+    assert approval["approval_version"] == 2
+    assert approval["approval_id"]
+    assert approval["signature"]
+    assert verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+    )
 
 
 def test_modified_payload_invalidates_approval():
-    preview = inspect_outbound_context({"snippets": []})
-
-    approval = create_outbound_approval(
-        preview,
-        user_confirmed=True,
-    )
+    preview, approval = approved_preview()
 
     preview["payload"]["repository"] = "modified-repository"
 
-    assert verify_outbound_approval(preview, approval) is False
+    assert not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+    )
 
 
 def test_modified_fingerprint_invalidates_approval():
+    preview, approval = approved_preview()
+
+    preview["payload_sha256"] = "0" * 64
+
+    assert not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+    )
+
+
+def test_wrong_signing_key_invalidates_approval():
+    preview, approval = approved_preview()
+
+    assert not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=b"different-signing-key-123456789",
+    )
+
+
+def test_modified_approval_invalidates_signature():
+    preview, approval = approved_preview()
+
+    approval["expires_at"] += 1000
+
+    assert not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+    )
+
+
+def test_expired_approval_is_rejected():
     preview = inspect_outbound_context({"snippets": []})
 
     approval = create_outbound_approval(
         preview,
         user_confirmed=True,
+        signing_key=TEST_KEY,
+        ttl_seconds=1,
     )
 
-    preview["payload_sha256"] = "0" * 64
+    approval["issued_at"] -= 10
+    approval["expires_at"] -= 10
+    approval["signature"] = __import__(
+        "aegis.ai.outbound",
+        fromlist=["_approval_signature"],
+    )._approval_signature(approval, TEST_KEY)
 
-    assert verify_outbound_approval(preview, approval) is False
+    assert not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+    )
+
+
+def test_approval_cannot_be_used_before_issued():
+    preview = inspect_outbound_context({"snippets": []})
+
+    approval = create_outbound_approval(
+        preview,
+        user_confirmed=True,
+        signing_key=TEST_KEY,
+    )
+
+    approval["issued_at"] = int(time.time()) + 1000
+
+    assert not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+    )
+
+
+def test_approval_rejects_invalid_version():
+    preview, approval = approved_preview()
+
+    approval["approval_version"] = 1
+
+    assert not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+    )
+
+
+def test_approval_rejects_extra_fields():
+    preview, approval = approved_preview()
+
+    approval["unexpected"] = "value"
+
+    assert not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+    )
 
 
 def test_unapproved_payload_is_rejected():
@@ -135,7 +248,75 @@ def test_unapproved_payload_is_rejected():
     approval = {
         "approved": False,
         "payload_sha256": preview["payload_sha256"],
-        "approval_version": 1,
+        "approval_version": 2,
     }
 
-    assert verify_outbound_approval(preview, approval) is False
+    assert not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+    )
+
+
+def test_approval_can_be_consumed_once(tmp_path):
+    preview, approval = approved_preview()
+    store = tmp_path / "approvals.sqlite3"
+
+    first_result = consume_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+        store_path=store,
+    )
+
+    second_result = consume_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+        store_path=store,
+    )
+
+    assert first_result is True
+    assert second_result is False
+
+
+def test_consumed_approval_stays_consumed_after_reopening_database(
+    tmp_path,
+):
+    preview, approval = approved_preview()
+    store = tmp_path / "approvals.sqlite3"
+
+    assert consume_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+        store_path=store,
+    )
+
+    # A second call uses a new SQLite connection.
+    assert not consume_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+        store_path=store,
+    )
+
+
+def test_unapproved_payload_cannot_be_consumed(tmp_path):
+    preview = inspect_outbound_context({"snippets": []})
+    store = tmp_path / "approvals.sqlite3"
+
+    approval = {
+        "approved": False,
+        "payload_sha256": preview["payload_sha256"],
+        "approval_version": 2,
+    }
+
+    assert not consume_outbound_approval(
+        preview,
+        approval,
+        signing_key=TEST_KEY,
+        store_path=store,
+    )
+
+    assert not store.exists() or store.stat().st_size > 0

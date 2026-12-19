@@ -1,6 +1,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from aegis.ai.context import build_context_package
@@ -76,7 +77,8 @@ def main() -> None:
 
     if (
         args.approve_context
-        and Path(args.output).resolve() == Path(args.approval_output).resolve()
+        and Path(args.output).resolve()
+        == Path(args.approval_output).resolve()
     ):
         parser.error("Report and approval output paths must be different")
 
@@ -98,28 +100,50 @@ def main() -> None:
                 print("\nReview the complete payload above.")
 
                 confirmation = input(
-                    'Type APPROVE to approve this exact payload: '
+                    "Type APPROVE to approve this exact payload: "
                 )
 
                 if confirmation == "APPROVE":
+                    signing_secret = os.environ.get(
+                        "AEGIS_APPROVAL_SECRET"
+                    )
+
+                    if not signing_secret:
+                        raise RuntimeError(
+                            "AEGIS_APPROVAL_SECRET environment variable "
+                            "is not configured. Set it before approving "
+                            "an outbound payload."
+                        )
+
                     approval = create_outbound_approval(
                         preview,
                         user_confirmed=True,
+                        signing_key=signing_secret.encode("utf-8"),
                     )
 
-                    approval_path = Path(args.approval_output).resolve()
+                    approval_path = Path(
+                        args.approval_output
+                    ).resolve()
+
                     approval_path.parent.mkdir(
                         parents=True,
                         exist_ok=True,
                     )
+
                     approval_path.write_text(
                         json.dumps(approval, indent=2),
                         encoding="utf-8",
                     )
 
-                    print(f"Approval record written to: {approval_path}")
+                    print(
+                        f"Approval record written to: {approval_path}"
+                    )
+                    print("Approval expires after 15 minutes.")
                 else:
-                    print("Approval not granted. No approval record created.")
+                    print(
+                        "Approval not granted. "
+                        "No approval record created."
+                    )
 
         if verify_requested:
             if mode == "analysis-only":
@@ -134,7 +158,9 @@ def main() -> None:
 
                 if mode == "native":
                     try:
-                        from aegis.verification.native_runner import NativeRunner
+                        from aegis.verification.native_runner import (
+                            NativeRunner,
+                        )
                     except ImportError as exc:
                         raise RuntimeError(
                             "Native runner is not available. "
@@ -159,17 +185,21 @@ def main() -> None:
                 )
 
             report["regression_analysis"] = correlate_failures(
-                        report,
-                        report["verification"],
+                report,
+                report["verification"],
             )
+
         output = Path(args.output).resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
+
         output.write_text(
             json.dumps(report, indent=2),
             encoding="utf-8",
         )
 
-        print(f"Changed functions: {len(report['changed_functions'])}")
+        print(
+            f"Changed functions: {len(report['changed_functions'])}"
+        )
         print(
             "Potentially affected callers: "
             f"{len(report['potentially_affected_callers'])}"
@@ -177,6 +207,7 @@ def main() -> None:
 
         if args.inspect_context:
             preview = report["outbound_preview"]
+
             print(
                 "Context snippets: "
                 f"{len(preview['payload']['snippets'])}"

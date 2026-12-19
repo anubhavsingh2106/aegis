@@ -2,6 +2,10 @@
 import hashlib
 import hmac
 import json
+import sqlite3
+import time
+import uuid
+from pathlib import Path
 from typing import Any
 
 from aegis.ai.context import redact_secrets
@@ -21,7 +25,9 @@ def payload_fingerprint(payload: dict[str, Any]) -> str:
             ensure_ascii=False,
         )
     except (TypeError, ValueError) as exc:
-        raise ValueError("Payload must contain JSON-serializable data") from exc
+        raise ValueError(
+            "Payload must contain JSON-serializable data"
+        ) from exc
 
     return hashlib.sha256(
         canonical_payload.encode("utf-8")
@@ -31,7 +37,7 @@ def payload_fingerprint(payload: dict[str, Any]) -> str:
 def inspect_outbound_context(
     package: dict[str, Any],
 ) -> dict[str, Any]:
-    """Prepare a redacted outbound preview without sending any data."""
+    """Prepare a redacted outbound preview without sending data."""
 
     if not isinstance(package, dict):
         raise TypeError("Context package must be a dictionary")
@@ -72,28 +78,68 @@ def inspect_outbound_context(
         "snippets": safe_snippets,
     }
 
-    fingerprint = payload_fingerprint(payload)
-
     return {
         "destination": None,
         "approval_required": True,
         "approved": False,
         "send_enabled": False,
         "network_requests": 0,
-        "payload_sha256": fingerprint,
+        "payload_sha256": payload_fingerprint(payload),
         "payload": payload,
     }
+
+
+def _approval_signature(
+    approval: dict[str, Any],
+    signing_key: bytes,
+) -> str:
+    """Sign canonical approval metadata using HMAC-SHA256."""
+
+    fields = {
+        key: approval[key]
+        for key in (
+            "approved",
+            "payload_sha256",
+            "approval_version",
+            "approval_id",
+            "issued_at",
+            "expires_at",
+        )
+    }
+
+    message = json.dumps(
+        fields,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+    return hmac.new(
+        signing_key,
+        message,
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def create_outbound_approval(
     preview: dict[str, Any],
     *,
     user_confirmed: bool,
+    signing_key: bytes,
+    ttl_seconds: int = 900,
 ) -> dict[str, Any]:
-    """Create an approval record for the exact inspected payload."""
+    """Create a signed approval for an explicitly approved payload."""
 
     if user_confirmed is not True:
         raise PermissionError("Explicit user approval is required")
+
+    if not isinstance(signing_key, bytes) or len(signing_key) < 32:
+        raise ValueError("Signing key must contain at least 32 bytes")
+
+    if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool):
+        raise TypeError("ttl_seconds must be an integer")
+
+    if ttl_seconds <= 0:
+        raise ValueError("ttl_seconds must be greater than zero")
 
     if not isinstance(preview, dict):
         raise TypeError("Preview must be a dictionary")
@@ -106,32 +152,65 @@ def create_outbound_approval(
 
     current_fingerprint = payload_fingerprint(payload)
 
-    if not isinstance(stored_fingerprint, str) or not hmac.compare_digest(
-        stored_fingerprint,
-        current_fingerprint,
+    if (
+        not isinstance(stored_fingerprint, str)
+        or not hmac.compare_digest(
+            stored_fingerprint,
+            current_fingerprint,
+        )
     ):
         raise PermissionError("Preview payload integrity check failed")
 
-    return {
+    issued_at = int(time.time())
+
+    approval = {
         "approved": True,
         "payload_sha256": current_fingerprint,
-        "approval_version": 1,
+        "approval_version": 2,
+        "approval_id": str(uuid.uuid4()),
+        "issued_at": issued_at,
+        "expires_at": issued_at + ttl_seconds,
     }
+
+    approval["signature"] = _approval_signature(
+        approval,
+        signing_key,
+    )
+
+    return approval
 
 
 def verify_outbound_approval(
     preview: dict[str, Any],
     approval: dict[str, Any],
+    *,
+    signing_key: bytes,
 ) -> bool:
-    """Verify approval against the current payload before any transmission."""
+    """Verify approval signature, payload integrity and expiration."""
 
     if not isinstance(preview, dict) or not isinstance(approval, dict):
+        return False
+
+    if not isinstance(signing_key, bytes) or len(signing_key) < 32:
+        return False
+
+    expected_fields = {
+        "approved",
+        "payload_sha256",
+        "approval_version",
+        "approval_id",
+        "issued_at",
+        "expires_at",
+        "signature",
+    }
+
+    if set(approval) != expected_fields:
         return False
 
     if approval.get("approved") is not True:
         return False
 
-    if approval.get("approval_version") != 1:
+    if approval.get("approval_version") != 2:
         return False
 
     payload = preview.get("payload")
@@ -147,9 +226,110 @@ def verify_outbound_approval(
     if not isinstance(approved_fingerprint, str):
         return False
 
+    issued_at = approval.get("issued_at")
+    expires_at = approval.get("expires_at")
+    approval_id = approval.get("approval_id")
+    signature = approval.get("signature")
+
+    if (
+        not isinstance(issued_at, int)
+        or isinstance(issued_at, bool)
+        or not isinstance(expires_at, int)
+        or isinstance(expires_at, bool)
+        or not isinstance(approval_id, str)
+        or not approval_id
+        or not isinstance(signature, str)
+    ):
+        return False
+
+    current_time = int(time.time())
+
+    if expires_at <= current_time or issued_at > current_time:
+        return False
+
+    if expires_at <= issued_at:
+        return False
+
     current_fingerprint = payload_fingerprint(payload)
 
-    return (
+    if not (
         hmac.compare_digest(stored_fingerprint, current_fingerprint)
         and hmac.compare_digest(approved_fingerprint, current_fingerprint)
+    ):
+        return False
+
+    expected_signature = _approval_signature(
+        approval,
+        signing_key,
     )
+
+    return hmac.compare_digest(signature, expected_signature)
+
+
+def consume_outbound_approval(
+    preview: dict[str, Any],
+    approval: dict[str, Any],
+    *,
+    signing_key: bytes,
+    store_path: str | Path,
+) -> bool:
+    """Atomically verify and consume an approval exactly once."""
+
+    if not isinstance(store_path, (str, Path)):
+        raise TypeError("Store path must be a string or Path")
+
+    if not verify_outbound_approval(
+        preview,
+        approval,
+        signing_key=signing_key,
+    ):
+        return False
+
+    approval_id = approval["approval_id"]
+    database_path = Path(store_path)
+
+    database_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    with sqlite3.connect(
+        str(database_path),
+        timeout=10,
+    ) as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS consumed_approvals (
+                approval_id TEXT PRIMARY KEY,
+                consumed_at INTEGER NOT NULL
+            )
+            """
+        )
+
+        connection.execute("BEGIN IMMEDIATE")
+
+        # Verify again immediately before recording consumption.
+        if not verify_outbound_approval(
+            preview,
+            approval,
+            signing_key=signing_key,
+        ):
+            connection.rollback()
+            return False
+
+        try:
+            connection.execute(
+                """
+                INSERT INTO consumed_approvals (
+                    approval_id,
+                    consumed_at
+                )
+                VALUES (?, ?)
+                """,
+                (approval_id, int(time.time())),
+            )
+        except sqlite3.IntegrityError:
+            connection.rollback()
+            return False
+
+    return True
