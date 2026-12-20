@@ -61,17 +61,24 @@ class SecureHypothesisAdapter:
         preview: dict[str, Any],
         approval: dict[str, Any],
     ) -> list[FailureHypothesis]:
-        """Consume matching approval before calling the provider."""
+        """Verify and consume approval before provider execution."""
 
         if not isinstance(preview, dict):
             raise TypeError("Preview must be a dictionary")
 
-        payload = preview.get("payload")
+        original_payload = preview.get("payload")
 
-        if not isinstance(payload, dict):
+        if not isinstance(original_payload, dict):
             raise PermissionError("Invalid approved payload")
 
-        approved_identity = payload.get("provider_identity")
+        try:
+            approved_payload = copy.deepcopy(original_payload)
+        except Exception as exc:
+            raise PermissionError(
+                "Could not create approved payload snapshot"
+            ) from exc
+
+        approved_identity = approved_payload.get("provider_identity")
 
         if approved_identity != self.provider_identity:
             raise PermissionError(
@@ -79,8 +86,11 @@ class SecureHypothesisAdapter:
                 "the configured provider"
             )
 
+        approved_preview = copy.deepcopy(preview)
+        approved_preview["payload"] = approved_payload
+
         consumed = consume_outbound_approval(
-            preview,
+            approved_preview,
             approval,
             signing_key=self.signing_key,
             store_path=self.approval_store_path,
@@ -90,8 +100,6 @@ class SecureHypothesisAdapter:
             raise PermissionError(
                 "Valid, unused signed approval is required"
             )
-
-        approved_payload = copy.deepcopy(payload)
 
         response = self.provider.generate(approved_payload)
 

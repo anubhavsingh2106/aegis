@@ -59,6 +59,7 @@ class FakeProvider:
             response if response is not None else make_response()
         )
         self.calls = 0
+        self.received_payload = None
 
     @property
     def approval_identity(self):
@@ -70,7 +71,9 @@ class FakeProvider:
 
     def generate(self, payload):
         self.calls += 1
+        self.received_payload = copy.deepcopy(payload)
         return self.response
+
 
 def make_approved_request():
     provider_identity = {
@@ -239,8 +242,8 @@ def test_replayed_approval_cannot_call_provider(tmp_path):
     with pytest.raises(PermissionError):
         adapter.generate(preview, approval)
 
-    # The provider must not receive the second request.
     assert provider.calls == 1
+
 
 def test_generated_candidates_reach_provider_only_after_approval(
     tmp_path,
@@ -294,7 +297,6 @@ def test_generated_candidates_reach_provider_only_after_approval(
 
     adapter = make_adapter(provider, tmp_path)
 
-    # Preparing the preview must not call the provider.
     assert provider.calls == 0
 
     candidates = preview["payload"]["hypothesis_candidates"]
@@ -302,7 +304,6 @@ def test_generated_candidates_reach_provider_only_after_approval(
     assert len(candidates) == 1
     assert candidates[0]["status"] == "unverified"
 
-    # Explicitly approve the exact inspected payload.
     approval = create_outbound_approval(
         preview,
         user_confirmed=True,
@@ -324,7 +325,7 @@ def test_provider_receives_exact_approved_payload(tmp_path):
 
         def generate(self, payload):
             self.calls += 1
-            self.received_payload = payload.copy()
+            self.received_payload = copy.deepcopy(payload)
             return self.response
 
     provider = RecordingProvider()
@@ -337,10 +338,34 @@ def test_provider_receives_exact_approved_payload(tmp_path):
 
     assert provider.calls == 1
     assert provider.received_payload == expected_payload
-
     assert provider.received_payload is not preview["payload"]
-
     assert (
         provider.received_payload["snippets"]
         is not preview["payload"]["snippets"]
     )
+
+
+def test_payload_mutation_after_snapshot_does_not_reach_provider(
+    tmp_path,
+    monkeypatch,
+):
+    provider = FakeProvider()
+    adapter = make_adapter(provider, tmp_path)
+    preview, approval = make_approved_request()
+
+    expected_payload = copy.deepcopy(preview["payload"])
+
+    def fake_consume(preview_arg, approval_arg, **kwargs):
+        preview["payload"]["repository"] = "attacker-modified"
+        return True
+
+    monkeypatch.setattr(
+        "aegis.ai.secure_adapter.consume_outbound_approval",
+        fake_consume,
+    )
+
+    adapter.generate(preview, approval)
+
+    assert provider.calls == 1
+    assert preview["payload"]["repository"] == "attacker-modified"
+    assert provider.received_payload == expected_payload
