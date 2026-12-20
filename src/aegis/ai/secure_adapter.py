@@ -1,17 +1,10 @@
 
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from aegis.ai.hypotheses import FailureHypothesis
 from aegis.ai.outbound import consume_outbound_approval
-
-
-class AIProvider(Protocol):
-    """Common interface for external or local AI providers."""
-
-    def generate(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
-        """Generate structured hypotheses from an approved payload."""
-        ...
+from aegis.ai.providers.base import AIProvider
 
 
 class SecureHypothesisAdapter:
@@ -32,6 +25,9 @@ class SecureHypothesisAdapter:
             raise TypeError(
                 "Approval store path must be a string or Path"
             )
+
+        if not callable(getattr(provider, "generate", None)):
+            raise TypeError("Provider must implement generate()")
 
         self.provider = provider
         self.signing_key = signing_key
