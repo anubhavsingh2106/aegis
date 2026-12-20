@@ -9,6 +9,7 @@ from aegis.ai.outbound import (
     create_outbound_approval,
     inspect_outbound_context,
 )
+from aegis.config import AIProviderConfig
 from aegis.graph.impact import analyze_impact
 from aegis.verification.docker_runner import compare_revisions
 from aegis.verification.regression_analysis import correlate_failures
@@ -89,7 +90,13 @@ def main() -> None:
             context_package = build_context_package(report)
             report["context_package"] = context_package
 
-            preview = inspect_outbound_context(context_package)
+            provider_config = AIProviderConfig.from_env()
+
+            preview = inspect_outbound_context(
+                context_package,
+                provider_identity=provider_config.approval_identity,
+            )
+
             report["outbound_preview"] = preview
 
             if args.approve_context:
