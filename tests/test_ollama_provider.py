@@ -128,3 +128,84 @@ def test_ollama_handles_connection_failure(monkeypatch):
 
     with pytest.raises(RuntimeError, match="communicate"):
         provider.generate({"repository": "demo"})
+
+@pytest.mark.parametrize(
+    "hypothesis, error, message",
+    [
+        (
+            {
+                "changed_function": "pricing.py:calculate_total",
+                "affected_function": "checkout",
+                "potential_impact": "Incorrect totals.",
+                "evidence": ["Calculation changed."],
+                "validation_tests": ["tests/test_pricing.py"],
+                "status": "unverified",
+            },
+            ValueError,
+            "Missing hypothesis fields",
+        ),
+        (
+            {
+                **make_hypothesis(),
+                "extra_field": "unexpected",
+            },
+            ValueError,
+            "Unexpected hypothesis fields",
+        ),
+        (
+            {
+                **make_hypothesis(),
+                "hypothesis": "   ",
+            },
+            ValueError,
+            "hypothesis must be a non-empty string",
+        ),
+        (
+            {
+                **make_hypothesis(),
+                "evidence": [],
+            },
+            ValueError,
+            "evidence cannot be empty",
+        ),
+        (
+            {
+                **make_hypothesis(),
+                "validation_tests": [],
+            },
+            ValueError,
+            "validation_tests cannot be empty",
+        ),
+        (
+            {
+                **make_hypothesis(),
+                "status": "confirmed",
+            },
+            ValueError,
+            "unverified",
+        ),
+        (
+            {
+                **make_hypothesis(),
+                "evidence": ["Valid evidence.", 123],
+            },
+            ValueError,
+            "Every item in evidence",
+        ),
+    ],
+)
+def test_ollama_rejects_malformed_hypotheses(
+    monkeypatch,
+    hypothesis,
+    error,
+    message,
+):
+    provider = make_provider()
+
+    monkeypatch.setattr(
+        "aegis.ai.providers.ollama.urlopen",
+        lambda request, timeout: make_response([hypothesis]),
+    )
+
+    with pytest.raises(error, match=message):
+        provider.generate({"repository": "demo"})

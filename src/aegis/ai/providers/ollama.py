@@ -3,6 +3,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from aegis.ai.hypotheses import FailureHypothesis
 from aegis.config import AIProviderConfig
 
 SYSTEM_PROMPT = """
@@ -153,9 +154,15 @@ class OllamaProvider:
                 "Ollama hypotheses response must be a list"
             )
 
-        if not all(isinstance(item, dict) for item in hypotheses):
-            raise TypeError(
-                "Every generated hypothesis must be a dictionary"
-            )
+        validated_hypotheses = []
 
-        return hypotheses
+        for item in hypotheses:
+            if not isinstance(item, dict):
+                raise TypeError(
+                    "Every generated hypothesis must be a dictionary"
+                )
+
+            validated = FailureHypothesis.from_dict(item)
+            validated_hypotheses.append(validated.to_dict())
+
+        return validated_hypotheses
