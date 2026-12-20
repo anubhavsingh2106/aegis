@@ -1,4 +1,5 @@
 
+import copy
 from pathlib import Path
 from typing import Any
 
@@ -90,7 +91,9 @@ class SecureHypothesisAdapter:
                 "Valid, unused signed approval is required"
             )
 
-        response = self.provider.generate(payload)
+        approved_payload = copy.deepcopy(payload)
+
+        response = self.provider.generate(approved_payload)
 
         if not isinstance(response, list):
             raise TypeError("Provider response must be a list")

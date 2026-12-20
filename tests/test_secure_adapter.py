@@ -1,4 +1,6 @@
 
+import copy
+
 import pytest
 
 from aegis.ai.generator import prepare_approved_hypothesis_preview
@@ -312,3 +314,33 @@ def test_generated_candidates_reach_provider_only_after_approval(
     assert provider.calls == 1
     assert len(result) == 1
     assert result[0].status == "unverified"
+
+
+def test_provider_receives_exact_approved_payload(tmp_path):
+    class RecordingProvider(FakeProvider):
+        def __init__(self):
+            super().__init__()
+            self.received_payload = None
+
+        def generate(self, payload):
+            self.calls += 1
+            self.received_payload = payload.copy()
+            return self.response
+
+    provider = RecordingProvider()
+    adapter = make_adapter(provider, tmp_path)
+    preview, approval = make_approved_request()
+
+    expected_payload = copy.deepcopy(preview["payload"])
+
+    adapter.generate(preview, approval)
+
+    assert provider.calls == 1
+    assert provider.received_payload == expected_payload
+
+    assert provider.received_payload is not preview["payload"]
+
+    assert (
+        provider.received_payload["snippets"]
+        is not preview["payload"]["snippets"]
+    )
