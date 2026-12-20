@@ -95,6 +95,7 @@ def prepare_approved_hypothesis_preview(
     impact_report: dict,
     context_package: dict[str, Any],
     regression_analysis: dict | None = None,
+    provider_identity: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Prepare an inspected preview containing evidence-backed candidates."""
 
@@ -114,4 +115,7 @@ def prepare_approved_hypothesis_preview(
         "hypothesis_candidates": candidates,
     }
 
-    return inspect_outbound_context(package)
+    return inspect_outbound_context(
+        package,
+        provider_identity=provider_identity,
+    )

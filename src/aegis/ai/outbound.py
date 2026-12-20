@@ -33,6 +33,7 @@ def payload_fingerprint(payload: dict[str, Any]) -> str:
         canonical_payload.encode("utf-8")
     ).hexdigest()
 
+
 def _sanitize_hypothesis_candidates(
     candidates: list,
 ) -> list[dict[str, Any]]:
@@ -116,29 +117,69 @@ def _sanitize_hypothesis_candidates(
 
     return safe_candidates
 
+
+def _validate_provider_identity(
+    provider_identity: dict[str, str] | None,
+) -> dict[str, str] | None:
+    """Validate and normalize non-secret provider identity."""
+
+    if provider_identity is None:
+        return None
+
+    required_fields = {
+        "provider",
+        "model",
+        "base_url",
+    }
+
+    if (
+        not isinstance(provider_identity, dict)
+        or set(provider_identity) != required_fields
+        or not all(
+            isinstance(value, str) and value.strip()
+            for value in provider_identity.values()
+        )
+    ):
+        raise ValueError("Invalid provider identity")
+
+    return {
+        key: provider_identity[key].strip()
+        for key in sorted(required_fields)
+    }
+
+
 def inspect_outbound_context(
     package: dict[str, Any],
+    provider_identity: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Prepare a redacted outbound preview without sending data."""
 
     if not isinstance(package, dict):
         raise TypeError("Context package must be a dictionary")
 
+    provider_identity = _validate_provider_identity(provider_identity)
+
     snippets = package.get("snippets", [])
 
     if not isinstance(snippets, list):
-        raise TypeError("Invalid context package: snippets must be a list")
+        raise TypeError(
+            "Invalid context package: snippets must be a list"
+        )
 
     safe_snippets = []
 
     for snippet in snippets:
         if not isinstance(snippet, dict):
-            raise TypeError("Invalid context package: invalid snippet")
+            raise TypeError(
+                "Invalid context package: invalid snippet"
+            )
 
         source = snippet.get("source", "")
 
         if not isinstance(source, str):
-            raise TypeError("Invalid context package: invalid source")
+            raise TypeError(
+                "Invalid context package: invalid source"
+            )
 
         safe_snippets.append(
             {
@@ -157,16 +198,21 @@ def inspect_outbound_context(
     )
 
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "repository": package.get("repository"),
         "base_revision": package.get("base_revision"),
         "head_revision": package.get("head_revision"),
+        "provider_identity": provider_identity,
         "snippets": safe_snippets,
         "hypothesis_candidates": safe_candidates,
     }
 
     return {
-        "destination": None,
+        "destination": (
+            provider_identity["base_url"]
+            if provider_identity is not None
+            else None
+        ),
         "approval_required": True,
         "approved": False,
         "send_enabled": False,
@@ -340,8 +386,14 @@ def verify_outbound_approval(
     current_fingerprint = payload_fingerprint(payload)
 
     if not (
-        hmac.compare_digest(stored_fingerprint, current_fingerprint)
-        and hmac.compare_digest(approved_fingerprint, current_fingerprint)
+        hmac.compare_digest(
+            stored_fingerprint,
+            current_fingerprint,
+        )
+        and hmac.compare_digest(
+            approved_fingerprint,
+            current_fingerprint,
+        )
     ):
         return False
 

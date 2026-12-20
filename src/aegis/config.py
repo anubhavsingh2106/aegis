@@ -41,6 +41,16 @@ class AIProviderConfig:
                 "An API key is required for this provider"
             )
 
+    @property
+    def approval_identity(self) -> dict[str, str]:
+        """Return non-secret provider details for signed approval."""
+
+        return {
+            "provider": self.provider,
+            "model": self.model,
+            "base_url": self.base_url.rstrip("/"),
+        }
+
     @classmethod
     def from_env(cls):
         provider = os.getenv("AEGIS_AI_PROVIDER", "ollama")
@@ -53,7 +63,6 @@ class AIProviderConfig:
             "http://localhost:11434",
         )
         api_key = os.getenv("AEGIS_AI_API_KEY")
-
         timeout_value = os.getenv("AEGIS_AI_TIMEOUT", "120")
 
         try:

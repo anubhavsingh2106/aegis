@@ -1,8 +1,14 @@
+
 from typing import Any, Protocol
 
 
 class AIProvider(Protocol):
     """Common interface for all Aegis AI providers."""
+
+    @property
+    def approval_identity(self) -> dict[str, str]:
+        """Return the non-secret identity bound to user approval."""
+        ...
 
     def generate(
         self,

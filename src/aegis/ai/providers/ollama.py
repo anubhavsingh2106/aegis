@@ -1,4 +1,3 @@
-
 import json
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -34,7 +33,6 @@ Every array item must contain exactly these fields:
 }
 """
 
-
 class OllamaProvider:
     """Generate Aegis hypotheses using a local Ollama model."""
 
@@ -49,6 +47,10 @@ class OllamaProvider:
             raise ValueError("OllamaProvider requires ollama configuration")
 
         self.config = config
+
+    @property
+    def approval_identity(self) -> dict[str, str]:
+        return self.config.approval_identity
 
     def generate(
         self,

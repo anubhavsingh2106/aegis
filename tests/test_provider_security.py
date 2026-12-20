@@ -15,6 +15,13 @@ from aegis.config import AIProviderConfig
 TEST_KEY = b"aegis-provider-security-test-key-123456"
 
 
+def make_config():
+    return AIProviderConfig(
+        provider="ollama",
+        model="test-model",
+    )
+
+
 def make_preview():
     package = {
         "repository": "demo",
@@ -26,13 +33,20 @@ def make_preview():
                 "file": "pricing.py",
                 "name": "calculate_total",
                 "reason": "changed_function",
-                "source": "def calculate_total(price, quantity):\n"
-                "    return price * quantity",
+                "source": (
+                    "def calculate_total(price, quantity):\n"
+                    "    return price * quantity"
+                ),
             }
         ],
     }
 
-    return inspect_outbound_context(package)
+    config = make_config()
+
+    return inspect_outbound_context(
+        package,
+        provider_identity=config.approval_identity,
+    )
 
 
 def make_hypothesis_response():
@@ -62,12 +76,7 @@ def make_hypothesis_response():
 
 
 def make_adapter(tmp_path):
-    config = AIProviderConfig(
-        provider="ollama",
-        model="test-model",
-    )
-
-    provider = create_ai_provider(config)
+    provider = create_ai_provider(make_config())
 
     return SecureHypothesisAdapter(
         provider,
@@ -161,3 +170,50 @@ def test_replayed_approval_never_reaches_provider(
         adapter.generate(preview, approval)
 
     assert len(calls) == 1
+
+
+def test_mismatched_provider_model_is_rejected(
+    monkeypatch,
+    tmp_path,
+):
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(request)
+        return make_hypothesis_response()
+
+    monkeypatch.setattr(
+        "aegis.ai.providers.ollama.urlopen",
+        fake_urlopen,
+    )
+
+    adapter = make_adapter(tmp_path)
+
+    package = {
+        "repository": "demo",
+        "base_revision": "abc123",
+        "head_revision": "def456",
+        "snippets": [],
+    }
+
+    wrong_identity = {
+        "provider": "ollama",
+        "model": "different-model",
+        "base_url": "http://localhost:11434",
+    }
+
+    preview = inspect_outbound_context(
+        package,
+        provider_identity=wrong_identity,
+    )
+
+    approval = create_outbound_approval(
+        preview,
+        user_confirmed=True,
+        signing_key=TEST_KEY,
+    )
+
+    with pytest.raises(PermissionError, match="provider identity"):
+        adapter.generate(preview, approval)
+
+    assert calls == []

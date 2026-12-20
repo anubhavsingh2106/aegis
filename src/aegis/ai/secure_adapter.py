@@ -8,7 +8,7 @@ from aegis.ai.providers.base import AIProvider
 
 
 class SecureHypothesisAdapter:
-    """Enforce signed, one-time approval before provider calls."""
+    """Enforce signed, provider-bound, one-time approval."""
 
     def __init__(
         self,
@@ -29,7 +29,29 @@ class SecureHypothesisAdapter:
         if not callable(getattr(provider, "generate", None)):
             raise TypeError("Provider must implement generate()")
 
+        identity = getattr(provider, "approval_identity", None)
+
+        if not isinstance(identity, dict):
+            raise TypeError(
+                "Provider must expose a valid approval_identity"
+            )
+
+        required_fields = {"provider", "model", "base_url"}
+
+        if (
+            set(identity) != required_fields
+            or not all(
+                isinstance(value, str) and value.strip()
+                for value in identity.values()
+            )
+        ):
+            raise ValueError("Invalid provider approval identity")
+
         self.provider = provider
+        self.provider_identity = {
+            key: identity[key].strip()
+            for key in sorted(required_fields)
+        }
         self.signing_key = signing_key
         self.approval_store_path = Path(approval_store_path)
 
@@ -38,7 +60,23 @@ class SecureHypothesisAdapter:
         preview: dict[str, Any],
         approval: dict[str, Any],
     ) -> list[FailureHypothesis]:
-        """Consume approval before calling the provider."""
+        """Consume matching approval before calling the provider."""
+
+        if not isinstance(preview, dict):
+            raise TypeError("Preview must be a dictionary")
+
+        payload = preview.get("payload")
+
+        if not isinstance(payload, dict):
+            raise PermissionError("Invalid approved payload")
+
+        approved_identity = payload.get("provider_identity")
+
+        if approved_identity != self.provider_identity:
+            raise PermissionError(
+                "Approved provider identity does not match "
+                "the configured provider"
+            )
 
         consumed = consume_outbound_approval(
             preview,
@@ -52,7 +90,7 @@ class SecureHypothesisAdapter:
                 "Valid, unused signed approval is required"
             )
 
-        response = self.provider.generate(preview["payload"])
+        response = self.provider.generate(payload)
 
         if not isinstance(response, list):
             raise TypeError("Provider response must be a list")

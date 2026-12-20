@@ -58,13 +58,29 @@ class FakeProvider:
         )
         self.calls = 0
 
+    @property
+    def approval_identity(self):
+        return {
+            "provider": "test",
+            "model": "test-model",
+            "base_url": "http://localhost:9999",
+        }
+
     def generate(self, payload):
         self.calls += 1
         return self.response
 
-
 def make_approved_request():
-    preview = inspect_outbound_context(make_package())
+    provider_identity = {
+        "provider": "test",
+        "model": "test-model",
+        "base_url": "http://localhost:9999",
+    }
+
+    preview = inspect_outbound_context(
+        make_package(),
+        provider_identity=provider_identity,
+    )
 
     approval = create_outbound_approval(
         preview,
@@ -266,12 +282,14 @@ def test_generated_candidates_reach_provider_only_after_approval(
         },
     }
 
+    provider = FakeProvider()
+
     preview = prepare_approved_hypothesis_preview(
         impact_report,
         make_package(),
+        provider_identity=provider.approval_identity,
     )
 
-    provider = FakeProvider()
     adapter = make_adapter(provider, tmp_path)
 
     # Preparing the preview must not call the provider.
@@ -293,5 +311,4 @@ def test_generated_candidates_reach_provider_only_after_approval(
 
     assert provider.calls == 1
     assert len(result) == 1
-
     assert result[0].status == "unverified"
