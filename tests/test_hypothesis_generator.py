@@ -5,6 +5,8 @@ from aegis.ai.generator import (
     LocalHypothesisGenerator,
     generate_approved_hypotheses,
     generate_hypotheses,
+    generate_validated_approved_hypotheses,
+    generate_validated_hypotheses,
     prepare_approved_hypothesis_preview,
 )
 from aegis.ai.hypotheses import FailureHypothesis
@@ -280,4 +282,120 @@ def test_preview_preparation_rejects_invalid_context_package():
         prepare_approved_hypothesis_preview(
             {},
             [],
+        )
+
+
+def test_generates_and_validates_hypotheses():
+    result = generate_validated_hypotheses(make_impact_report())
+
+    assert len(result) == 1
+    assert result[0]["status"] == "valid"
+    assert result[0]["errors"] == []
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_returns_empty_validated_results_for_empty_report():
+    result = generate_validated_hypotheses({})
+
+    assert result == []
+
+
+def test_marks_invalid_generated_hypothesis():
+    class InvalidGenerator:
+        def generate(self, context):
+            candidate = make_candidate()
+            candidate["changed_function"] = "unknown.py:missing:1"
+
+            return [
+                FailureHypothesis.from_dict(candidate)
+            ]
+
+    result = generate_validated_hypotheses(
+        make_impact_report(),
+        generator=InvalidGenerator(),
+    )
+
+    assert len(result) == 1
+    assert result[0]["status"] == "invalid"
+    assert result[0]["errors"]
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_marks_unresolved_generated_hypothesis():
+    class UnresolvedGenerator:
+        def generate(self, context):
+            candidate = make_candidate()
+            candidate["evidence"] = [
+                "An unrelated observation without repository references."
+            ]
+
+            return [
+                FailureHypothesis.from_dict(candidate)
+            ]
+
+    result = generate_validated_hypotheses(
+        make_impact_report(),
+        generator=UnresolvedGenerator(),
+    )
+
+    assert len(result) == 1
+    assert result[0]["status"] == "unresolved"
+    assert result[0]["warnings"]
+
+
+def test_generates_and_validates_approved_hypotheses():
+    expected = FailureHypothesis.from_dict(make_candidate())
+
+    class FakeAdapter:
+        def generate(self, preview, approval):
+            assert preview["payload"]["repository"] == "demo"
+            assert approval["approved"] is True
+            return [expected]
+
+    result = generate_validated_approved_hypotheses(
+        {"payload": {"repository": "demo"}},
+        {"approved": True},
+        FakeAdapter(),
+        make_impact_report(),
+    )
+
+    assert len(result) == 1
+    assert result[0]["status"] == "valid"
+    assert result[0]["errors"] == []
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_validated_approved_generation_rejects_invalid_hypothesis():
+    candidate = make_candidate()
+    candidate["changed_function"] = "unknown.py:missing:1"
+    expected = FailureHypothesis.from_dict(candidate)
+
+    class FakeAdapter:
+        def generate(self, preview, approval):
+            return [expected]
+
+    result = generate_validated_approved_hypotheses(
+        {"payload": {"repository": "demo"}},
+        {"approved": True},
+        FakeAdapter(),
+        make_impact_report(),
+    )
+
+    assert len(result) == 1
+    assert result[0]["status"] == "invalid"
+    assert result[0]["errors"]
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_validated_approved_generation_propagates_approval_errors():
+    class FakeAdapter:
+        def generate(self, preview, approval):
+            raise PermissionError("Approval rejected")
+
+    with pytest.raises(PermissionError, match="Approval rejected"):
+        generate_validated_approved_hypotheses(
+            {},
+            {},
+            FakeAdapter(),
+            make_impact_report(),
         )

@@ -1,0 +1,221 @@
+
+import pytest
+
+from aegis.ai.hypotheses import FailureHypothesis
+from aegis.ai.hypothesis_validator import HypothesisValidator
+
+
+def make_hypothesis(
+    changed_function="pricing.py:calculate_total:1",
+    affected_function="pricing.py:checkout:5",
+    evidence=None,
+    validation_tests=None,
+):
+    return FailureHypothesis(
+        hypothesis="Order totals may be calculated incorrectly.",
+        changed_function=changed_function,
+        affected_function=affected_function,
+        potential_impact="Incorrect order amounts.",
+        evidence=tuple(
+            evidence
+            or ["Changed function: pricing.py:calculate_total:1"]
+        ),
+        validation_tests=tuple(
+            validation_tests
+            or ["tests/test_pricing.py::test_calculate_total"]
+        ),
+        status="unverified",
+    )
+
+
+def make_impact_report():
+    return {
+        "changed_functions": [
+            {
+                "id": "pricing.py:calculate_total:1",
+                "name": "calculate_total",
+                "file": "pricing.py",
+            }
+        ],
+        "potentially_affected_callers": [
+            {
+                "id": "pricing.py:checkout:5",
+                "name": "checkout",
+                "file": "pricing.py",
+            }
+        ],
+        "candidate_tests": [
+            {
+                "id": "tests/test_pricing.py:test_calculate_total:4",
+                "pytest_node_id": (
+                    "tests/test_pricing.py::test_calculate_total"
+                ),
+            }
+        ],
+        "graph": {"edges": []},
+    }
+
+
+def test_accepts_valid_impact_hypothesis():
+    validator = HypothesisValidator()
+
+    result = validator.validate(
+        [make_hypothesis()],
+        make_impact_report(),
+    )
+
+    assert len(result) == 1
+    assert result[0]["status"] == "valid"
+    assert result[0]["errors"] == []
+    assert result[0]["warnings"] == []
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_rejects_unknown_changed_function():
+    validator = HypothesisValidator()
+
+    hypothesis = make_hypothesis(
+        changed_function="unknown.py:missing_function:1"
+    )
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+    )
+
+    assert result[0]["status"] == "invalid"
+    assert any(
+        "Changed function" in error
+        for error in result[0]["errors"]
+    )
+
+
+def test_rejects_unknown_affected_function():
+    validator = HypothesisValidator()
+
+    hypothesis = make_hypothesis(
+        affected_function="unknown.py:missing_function:1"
+    )
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+    )
+
+    assert result[0]["status"] == "invalid"
+    assert any(
+        "Affected function" in error
+        for error in result[0]["errors"]
+    )
+
+
+def test_rejects_unknown_validation_test():
+    validator = HypothesisValidator()
+
+    hypothesis = make_hypothesis(
+        validation_tests=["tests/test_unknown.py::test_missing"]
+    )
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+    )
+
+    assert result[0]["status"] == "invalid"
+    assert any(
+        "unknown test identifiers" in error
+        for error in result[0]["errors"]
+    )
+
+
+def test_accepts_correlated_test_as_affected_reference():
+    validator = HypothesisValidator()
+
+    test_id = "tests/test_pricing.py::test_calculate_total"
+
+    hypothesis = make_hypothesis(
+        affected_function=test_id,
+        evidence=["Direct dependency path found."],
+    )
+
+    regression_analysis = {
+        "correlations": [
+            {
+                "test": test_id,
+                "changed_function": {
+                    "id": "pricing.py:calculate_total:1"
+                },
+                "evidence": "Direct dependency path found.",
+            }
+        ]
+    }
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+        regression_analysis,
+    )
+
+    assert result[0]["status"] == "valid"
+    assert result[0]["errors"] == []
+
+
+def test_marks_unmatched_evidence_as_unresolved():
+    validator = HypothesisValidator()
+
+    hypothesis = make_hypothesis(
+        evidence=["An unrelated observation with no code reference."]
+    )
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+    )
+
+    assert result[0]["status"] == "unresolved"
+    assert result[0]["errors"] == []
+    assert result[0]["warnings"]
+
+
+def test_never_confirms_a_regression():
+    validator = HypothesisValidator()
+
+    result = validator.validate(
+        [make_hypothesis()],
+        make_impact_report(),
+    )
+
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_rejects_non_hypothesis_objects():
+    validator = HypothesisValidator()
+
+    with pytest.raises(TypeError, match="FailureHypothesis"):
+        validator.validate(
+            [{}],
+            make_impact_report(),
+        )
+
+
+def test_rejects_invalid_impact_report():
+    validator = HypothesisValidator()
+
+    with pytest.raises(TypeError, match="Impact report"):
+        validator.validate([], [])
+
+def test_rejects_partial_word_evidence_match():
+    validator = HypothesisValidator()
+
+    hypothesis = make_hypothesis(
+        evidence=["mycheckoutservice contains unrelated logic."]
+    )
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+    )
+
+    assert result[0]["status"] == "unresolved"
+    assert result[0]["warnings"]
+    assert result[0]["regression_confirmed"] is False

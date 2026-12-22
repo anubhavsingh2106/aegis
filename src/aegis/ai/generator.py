@@ -3,6 +3,7 @@ from typing import Any, Protocol
 
 from aegis.ai.candidate_builder import build_hypothesis_candidates
 from aegis.ai.hypotheses import FailureHypothesis
+from aegis.ai.hypothesis_validator import HypothesisValidator
 from aegis.ai.outbound import inspect_outbound_context
 
 
@@ -69,6 +70,27 @@ def generate_hypotheses(
         }
     )
 
+def generate_validated_hypotheses(
+    impact_report: dict,
+    regression_analysis: dict | None = None,
+    generator: HypothesisGenerator | None = None,
+    validator: HypothesisValidator | None = None,
+) -> list[dict]:
+    """Generate hypotheses and validate them against repository analysis."""
+
+    hypotheses = generate_hypotheses(
+        impact_report,
+        regression_analysis,
+        generator,
+    )
+
+    active_validator = validator or HypothesisValidator()
+
+    return active_validator.validate(
+        hypotheses,
+        impact_report,
+        regression_analysis,
+    )
 
 def generate_approved_hypotheses(
     preview: dict[str, Any],
@@ -90,6 +112,29 @@ def generate_approved_hypotheses(
 
     return adapter.generate(preview, approval)
 
+def generate_validated_approved_hypotheses(
+    preview: dict[str, Any],
+    approval: dict[str, Any],
+    adapter: ApprovedHypothesisAdapter,
+    impact_report: dict,
+    regression_analysis: dict | None = None,
+    validator: HypothesisValidator | None = None,
+) -> list[dict]:
+    """Generate hypotheses through approval and validate repository references."""
+
+    hypotheses = generate_approved_hypotheses(
+        preview,
+        approval,
+        adapter,
+    )
+
+    active_validator = validator or HypothesisValidator()
+
+    return active_validator.validate(
+        hypotheses,
+        impact_report,
+        regression_analysis,
+    )
 
 def prepare_approved_hypothesis_preview(
     impact_report: dict,
