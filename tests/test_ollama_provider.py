@@ -209,3 +209,17 @@ def test_ollama_rejects_malformed_hypotheses(
 
     with pytest.raises(error, match=message):
         provider.generate({"repository": "demo"})
+
+
+def test_ollama_rejects_too_many_hypotheses(monkeypatch):
+    provider = make_provider()
+
+    hypotheses = [make_hypothesis() for _ in range(51)]
+
+    monkeypatch.setattr(
+        "aegis.ai.providers.ollama.urlopen",
+        lambda request, timeout: make_response(hypotheses),
+    )
+
+    with pytest.raises(ValueError, match="maximum number"):
+        provider.generate({"repository": "demo"})

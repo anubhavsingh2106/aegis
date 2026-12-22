@@ -102,3 +102,56 @@ def test_rejects_empty_validation_tests():
 
     with pytest.raises(ValueError, match="validation_tests cannot be empty"):
         FailureHypothesis.from_dict(data)
+
+
+@pytest.mark.parametrize(
+    "field, value, message",
+    [
+        (
+            "hypothesis",
+            "A" * 2001,
+            "hypothesis exceeds maximum length",
+        ),
+        (
+            "changed_function",
+            "A" * 501,
+            "changed_function exceeds maximum length",
+        ),
+        (
+            "affected_function",
+            "A" * 501,
+            "affected_function exceeds maximum length",
+        ),
+        (
+            "potential_impact",
+            "A" * 2001,
+            "potential_impact exceeds maximum length",
+        ),
+        (
+            "evidence",
+            ["Evidence"] * 11,
+            "evidence exceeds maximum number",
+        ),
+        (
+            "evidence",
+            ["A" * 2001],
+            "evidence item exceeds maximum length",
+        ),
+        (
+            "validation_tests",
+            ["test.py"] * 21,
+            "validation_tests exceeds maximum number",
+        ),
+        (
+            "validation_tests",
+            ["A" * 501],
+            "validation test exceeds maximum length",
+        ),
+    ],
+)
+def test_rejects_oversized_hypothesis_fields(field, value, message):
+    data = make_hypothesis()
+    data[field] = value
+
+    with pytest.raises(ValueError, match=message):
+        FailureHypothesis.from_dict(data)

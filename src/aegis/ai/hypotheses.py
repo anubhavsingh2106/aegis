@@ -1,10 +1,24 @@
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 
 @dataclass(frozen=True)
 class FailureHypothesis:
     """Structured representation of a potential software regression."""
+
+    MAX_TEXT_LENGTHS: ClassVar[dict[str, int]] = {
+        "hypothesis": 2000,
+        "changed_function": 500,
+        "affected_function": 500,
+        "potential_impact": 2000,
+    }
+
+    MAX_EVIDENCE_ITEMS: ClassVar[int] = 10
+    MAX_EVIDENCE_LENGTH: ClassVar[int] = 2000
+
+    MAX_VALIDATION_TESTS: ClassVar[int] = 20
+    MAX_VALIDATION_TEST_LENGTH: ClassVar[int] = 500
 
     hypothesis: str
     changed_function: str
@@ -24,7 +38,14 @@ class FailureHypothesis:
 
         for field, value in required_fields.items():
             if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{field} must be a non-empty string")
+                raise ValueError(
+                    f"{field} must be a non-empty string"
+                )
+
+            if len(value) > self.MAX_TEXT_LENGTHS[field]:
+                raise ValueError(
+                    f"{field} exceeds maximum length"
+                )
 
         for field, values in (
             ("evidence", self.evidence),
@@ -36,13 +57,40 @@ class FailureHypothesis:
             if not values:
                 raise ValueError(f"{field} cannot be empty")
 
-            if any(
-                not isinstance(item, str) or not item.strip()
-                for item in values
-            ):
+            max_items = (
+                self.MAX_EVIDENCE_ITEMS
+                if field == "evidence"
+                else self.MAX_VALIDATION_TESTS
+            )
+
+            max_length = (
+                self.MAX_EVIDENCE_LENGTH
+                if field == "evidence"
+                else self.MAX_VALIDATION_TEST_LENGTH
+            )
+
+            if len(values) > max_items:
                 raise ValueError(
-                    f"Every item in {field} must be a non-empty string"
+                    f"{field} exceeds maximum number of items"
                 )
+
+            item_name = (
+                "evidence item"
+                if field == "evidence"
+                else "validation test"
+            )
+
+            for item in values:
+                if not isinstance(item, str) or not item.strip():
+                    raise ValueError(
+                        f"Every item in {field} must be "
+                        "a non-empty string"
+                    )
+
+                if len(item) > max_length:
+                    raise ValueError(
+                        f"{item_name} exceeds maximum length"
+                    )
 
         if self.status != "unverified":
             raise ValueError(

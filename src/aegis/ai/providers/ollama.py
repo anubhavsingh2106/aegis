@@ -39,6 +39,7 @@ class OllamaProvider:
 
     MAX_REQUEST_BYTES = 1_000_000
     MAX_RESPONSE_BYTES = 2_000_000
+    MAX_HYPOTHESES = 50
 
     def __init__(self, config: AIProviderConfig):
         if not isinstance(config, AIProviderConfig):
@@ -152,6 +153,10 @@ class OllamaProvider:
         if not isinstance(hypotheses, list):
             raise TypeError(
                 "Ollama hypotheses response must be a list"
+            )
+        if len(hypotheses) > self.MAX_HYPOTHESES:
+            raise ValueError(
+                "Ollama response exceeds the maximum number of hypotheses"
             )
 
         validated_hypotheses = []
