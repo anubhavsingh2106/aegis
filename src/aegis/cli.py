@@ -1,4 +1,3 @@
-
 import argparse
 import json
 import os
@@ -11,6 +10,9 @@ from aegis.ai.outbound import (
 )
 from aegis.config import AIProviderConfig
 from aegis.graph.impact import analyze_impact
+from aegis.reporting.hypothesis_report import (
+    build_hypothesis_report_from_data,
+)
 from aegis.verification.docker_runner import compare_revisions
 from aegis.verification.regression_analysis import correlate_failures
 
@@ -57,6 +59,11 @@ def main() -> None:
         default="aegis-approval.json",
         help="Path for the local approval record",
     )
+    parser.add_argument(
+        "--hypotheses-file",
+        default=None,
+        help="JSON file containing raw hypotheses for local validation",
+    )
 
     args = parser.parse_args()
 
@@ -78,10 +85,15 @@ def main() -> None:
 
     if (
         args.approve_context
-        and Path(args.output).resolve()
-        == Path(args.approval_output).resolve()
+        and Path(args.output).resolve() == Path(args.approval_output).resolve()
     ):
         parser.error("Report and approval output paths must be different")
+
+    if (
+        args.hypotheses_file
+        and Path(args.output).resolve() == Path(args.hypotheses_file).resolve()
+    ):
+        parser.error("Hypotheses input and report output paths must differ")
 
     try:
         report = analyze_impact(args.repo, args.base)
@@ -106,14 +118,10 @@ def main() -> None:
                 print(f"SHA-256: {preview['payload_sha256']}")
                 print("\nReview the complete payload above.")
 
-                confirmation = input(
-                    "Type APPROVE to approve this exact payload: "
-                )
+                confirmation = input("Type APPROVE to approve this exact payload: ")
 
                 if confirmation == "APPROVE":
-                    signing_secret = os.environ.get(
-                        "AEGIS_APPROVAL_SECRET"
-                    )
+                    signing_secret = os.environ.get("AEGIS_APPROVAL_SECRET")
 
                     if not signing_secret:
                         raise RuntimeError(
@@ -128,9 +136,7 @@ def main() -> None:
                         signing_key=signing_secret.encode("utf-8"),
                     )
 
-                    approval_path = Path(
-                        args.approval_output
-                    ).resolve()
+                    approval_path = Path(args.approval_output).resolve()
 
                     approval_path.parent.mkdir(
                         parents=True,
@@ -142,15 +148,10 @@ def main() -> None:
                         encoding="utf-8",
                     )
 
-                    print(
-                        f"Approval record written to: {approval_path}"
-                    )
+                    print(f"Approval record written to: {approval_path}")
                     print("Approval expires after 15 minutes.")
                 else:
-                    print(
-                        "Approval not granted. "
-                        "No approval record created."
-                    )
+                    print("Approval not granted. No approval record created.")
 
         if verify_requested:
             if mode == "analysis-only":
@@ -196,6 +197,17 @@ def main() -> None:
                 report["verification"],
             )
 
+        if args.hypotheses_file:
+            hypotheses_path = Path(args.hypotheses_file).resolve()
+
+            hypothesis_data = json.loads(hypotheses_path.read_text(encoding="utf-8"))
+
+            report["hypotheses"] = build_hypothesis_report_from_data(
+                hypothesis_data,
+                report,
+                report.get("regression_analysis"),
+            )
+
         output = Path(args.output).resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
 
@@ -204,9 +216,7 @@ def main() -> None:
             encoding="utf-8",
         )
 
-        print(
-            f"Changed functions: {len(report['changed_functions'])}"
-        )
+        print(f"Changed functions: {len(report['changed_functions'])}")
         print(
             "Potentially affected callers: "
             f"{len(report['potentially_affected_callers'])}"
@@ -215,24 +225,21 @@ def main() -> None:
         if args.inspect_context:
             preview = report["outbound_preview"]
 
-            print(
-                "Context snippets: "
-                f"{len(preview['payload']['snippets'])}"
-            )
+            print(f"Context snippets: {len(preview['payload']['snippets'])}")
             print("Network requests: 0")
 
             if not args.approve_context:
                 print("Outbound approval required: true")
 
         if verify_requested:
-            print(
-                "Verification status: "
-                f"{report['verification']['status']}"
-            )
+            print(f"Verification status: {report['verification']['status']}")
+
+        if args.hypotheses_file:
+            print(f"Validated hypotheses: {report['hypotheses']['total']}")
 
         print(f"Report written to: {output}")
 
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, TypeError) as exc:
         parser.exit(1, f"Aegis failed: {exc}\n")
 
 

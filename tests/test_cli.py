@@ -1,4 +1,3 @@
-
 import json
 
 import pytest
@@ -241,9 +240,7 @@ def test_inspect_context_redacts_secrets_in_report(
 
     result = json.loads(output.read_text(encoding="utf-8"))
 
-    preview_source = (
-        result["outbound_preview"]["payload"]["snippets"][0]["source"]
-    )
+    preview_source = result["outbound_preview"]["payload"]["snippets"][0]["source"]
 
     assert "secret123" not in preview_source
     assert "[REDACTED]" in preview_source
@@ -321,19 +318,14 @@ def test_cli_creates_signed_approval_after_explicit_confirmation(
     cli.main()
 
     report = json.loads(output.read_text(encoding="utf-8"))
-    approval = json.loads(
-        approval_output.read_text(encoding="utf-8")
-    )
+    approval = json.loads(approval_output.read_text(encoding="utf-8"))
 
     assert report["outbound_preview"]["approved"] is False
     assert approval["approved"] is True
     assert approval["approval_version"] == 2
     assert approval["approval_id"]
     assert approval["signature"]
-    assert (
-        approval["payload_sha256"]
-        == report["outbound_preview"]["payload_sha256"]
-    )
+    assert approval["payload_sha256"] == report["outbound_preview"]["payload_sha256"]
 
 
 def test_cli_does_not_create_approval_without_confirmation(
@@ -510,3 +502,236 @@ def test_cli_rejects_missing_signing_secret(
 
     assert exc.value.code == 1
     assert not approval_output.exists()
+
+
+def test_cli_validates_hypotheses_without_verification(
+    tmp_path,
+    monkeypatch,
+):
+    output = tmp_path / "report.json"
+    hypotheses_file = tmp_path / "hypotheses.json"
+
+    test_id = "tests/test_app.py::test_checkout"
+
+    report_data = {
+        "changed_functions": [
+            {"id": "f1", "name": "calculate_total"},
+        ],
+        "potentially_affected_callers": [
+            {"id": "f2", "name": "checkout"},
+        ],
+        "candidate_tests": [
+            {"pytest_node_id": test_id},
+        ],
+    }
+
+    hypothesis_data = [
+        {
+            "hypothesis": "Checkout may calculate incorrect totals.",
+            "changed_function": "f1",
+            "affected_function": "f2",
+            "potential_impact": "Incorrect checkout totals.",
+            "evidence": ["f1"],
+            "validation_tests": [test_id],
+            "status": "unverified",
+        }
+    ]
+
+    hypotheses_file.write_text(
+        json.dumps(hypothesis_data),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "aegis",
+            "demo",
+            "--base",
+            "base123",
+            "--hypotheses-file",
+            str(hypotheses_file),
+            "--output",
+            str(output),
+        ],
+    )
+
+    monkeypatch.setattr(
+        cli,
+        "analyze_impact",
+        lambda *args: report_data,
+    )
+
+    def fail_if_called(*args, **kwargs):
+        pytest.fail("Verification must not run")
+
+    monkeypatch.setattr(
+        cli,
+        "compare_revisions",
+        fail_if_called,
+    )
+
+    cli.main()
+
+    result = json.loads(output.read_text(encoding="utf-8"))
+
+    hypothesis_report = result["hypotheses"]
+
+    assert hypothesis_report["total"] == 1
+    assert hypothesis_report["valid"] == []
+    assert len(hypothesis_report["unresolved"]) == 1
+    assert hypothesis_report["invalid"] == []
+    assert hypothesis_report["unresolved"][0]["warnings"]
+    assert hypothesis_report["regression_confirmed"] is False
+    assert result.get("regression_analysis") is None
+
+
+def test_cli_rejects_malformed_hypotheses_json(
+    tmp_path,
+    monkeypatch,
+):
+    output = tmp_path / "report.json"
+    hypotheses_file = tmp_path / "hypotheses.json"
+
+    hypotheses_file.write_text(
+        '{"hypothesis": invalid json}',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "aegis",
+            "demo",
+            "--base",
+            "base123",
+            "--hypotheses-file",
+            str(hypotheses_file),
+            "--output",
+            str(output),
+        ],
+    )
+
+    monkeypatch.setattr(
+        cli,
+        "analyze_impact",
+        lambda *args: sample_report(),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 1
+    assert not output.exists()
+
+
+def test_cli_rejects_non_list_hypotheses_data(
+    tmp_path,
+    monkeypatch,
+):
+    output = tmp_path / "report.json"
+    hypotheses_file = tmp_path / "hypotheses.json"
+
+    hypotheses_file.write_text(
+        json.dumps({"hypothesis": "Invalid structure"}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "aegis",
+            "demo",
+            "--base",
+            "base123",
+            "--hypotheses-file",
+            str(hypotheses_file),
+            "--output",
+            str(output),
+        ],
+    )
+
+    monkeypatch.setattr(
+        cli,
+        "analyze_impact",
+        lambda *args: sample_report(),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 1
+    assert not output.exists()
+
+
+def test_cli_rejects_malformed_hypothesis_entry(
+    tmp_path,
+    monkeypatch,
+):
+    output = tmp_path / "report.json"
+    hypotheses_file = tmp_path / "hypotheses.json"
+
+    hypotheses_file.write_text(
+        json.dumps([{"hypothesis": "Missing required fields"}]),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "aegis",
+            "demo",
+            "--base",
+            "base123",
+            "--hypotheses-file",
+            str(hypotheses_file),
+            "--output",
+            str(output),
+        ],
+    )
+
+    monkeypatch.setattr(
+        cli,
+        "analyze_impact",
+        lambda *args: sample_report(),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 1
+    assert not output.exists()
+
+
+def test_cli_rejects_same_hypotheses_input_and_output_path(
+    tmp_path,
+    monkeypatch,
+):
+    hypotheses_file = tmp_path / "hypotheses.json"
+
+    hypotheses_file.write_text(
+        json.dumps([]),
+        encoding="utf-8",
+    )
+
+    original_content = hypotheses_file.read_text(encoding="utf-8")
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "aegis",
+            "demo",
+            "--base",
+            "base123",
+            "--hypotheses-file",
+            str(hypotheses_file),
+            "--output",
+            str(hypotheses_file),
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    assert hypotheses_file.read_text(encoding="utf-8") == original_content

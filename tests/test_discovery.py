@@ -1,4 +1,3 @@
-
 import networkx as nx
 
 from aegis.discovery.test_discovery import (
@@ -9,10 +8,12 @@ from aegis.discovery.test_discovery import (
 
 def test_discovers_directly_connected_test():
     graph = nx.DiGraph()
-    graph.add_edges_from([
-        ("test_checkout", "checkout"),
-        ("checkout", "calculate_total"),
-    ])
+    graph.add_edges_from(
+        [
+            ("test_checkout", "checkout"),
+            ("checkout", "calculate_total"),
+        ]
+    )
 
     result = discover_tests(
         graph,
@@ -29,18 +30,18 @@ def test_discovers_directly_connected_test():
     assert len(result) == 1
     assert result[0]["id"] == "test_checkout"
     assert result[0]["distance"] == 2
-    assert result[0]["pytest_node_id"] == (
-        "tests/test_shop.py::test_checkout"
-    )
+    assert result[0]["pytest_node_id"] == ("tests/test_shop.py::test_checkout")
 
 
 def test_ranks_closer_tests_higher():
     graph = nx.DiGraph()
-    graph.add_edges_from([
-        ("test_direct", "calculate_total"),
-        ("test_indirect", "checkout"),
-        ("checkout", "calculate_total"),
-    ])
+    graph.add_edges_from(
+        [
+            ("test_direct", "calculate_total"),
+            ("test_indirect", "checkout"),
+            ("checkout", "calculate_total"),
+        ]
+    )
 
     tests = {
         "test_direct": {
@@ -85,10 +86,12 @@ def test_does_not_include_unrelated_tests():
 
 def test_handles_multiple_changed_functions():
     graph = nx.DiGraph()
-    graph.add_edges_from([
-        ("test_shop", "calculate_total"),
-        ("test_tax", "calculate_tax"),
-    ])
+    graph.add_edges_from(
+        [
+            ("test_shop", "calculate_total"),
+            ("test_tax", "calculate_tax"),
+        ]
+    )
 
     tests = {
         "test_shop": {
@@ -148,6 +151,28 @@ def test_normalizes_windows_path():
         "qualified_name": "test_total",
     }
 
-    assert to_pytest_node_id(test_data) == (
-        "tests/test_pricing.py::test_total"
+    assert to_pytest_node_id(test_data) == ("tests/test_pricing.py::test_total")
+
+
+def test_handles_test_that_is_itself_a_changed_function():
+    graph = nx.DiGraph()
+    graph.add_node("test_checkout")
+
+    tests = {
+        "test_checkout": {
+            "name": "test_checkout",
+            "qualified_name": "test_checkout",
+            "file": "tests/test_shop.py",
+        }
+    }
+
+    result = discover_tests(
+        graph,
+        tests,
+        ["test_checkout"],
     )
+
+    assert len(result) == 1
+    assert result[0]["distance"] == 0
+    assert result[0]["score"] == 100
+    assert result[0]["reason"] == ("Test is itself a changed function")

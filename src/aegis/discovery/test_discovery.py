@@ -1,4 +1,3 @@
-
 import networkx as nx
 
 
@@ -45,11 +44,14 @@ def discover_tests(
         if shortest_distance is None:
             continue
 
-        score = round(100 / shortest_distance, 2)
-
-        if shortest_distance == 1:
+        if shortest_distance == 0:
+            score = 100.0
+            reason = "Test is itself a changed function"
+        elif shortest_distance == 1:
+            score = 100.0
             reason = "Direct dependency on a changed function"
         else:
+            score = round(100 / shortest_distance, 2)
             reason = (
                 f"Indirect dependency through "
                 f"{shortest_distance - 1} intermediate call(s)"
