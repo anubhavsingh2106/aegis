@@ -431,3 +431,158 @@ def test_malformed_candidate_test_is_not_accepted():
     assert result[0]["status"] == "invalid"
     assert result[0]["errors"]
     assert result[0]["regression_confirmed"] is False
+
+
+def test_accepts_valid_indirect_dependency():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+
+    report["graph"]["edges"] = [
+        {
+            "caller": "pricing.py:checkout:5",
+            "callee": "pricing.py:helper:3",
+        },
+        {
+            "caller": "pricing.py:helper:3",
+            "callee": "pricing.py:calculate_total:1",
+        },
+    ]
+
+    hypothesis = make_hypothesis(
+        evidence_sources=(
+            EvidenceSource(
+                source_type="changed_function",
+                source_id="pricing.py:calculate_total:1",
+                relationship="changed",
+                description="Changed function from impact analysis.",
+            ),
+            EvidenceSource(
+                source_type="dependency_graph",
+                source_id="pricing.py:checkout:5",
+                relationship="indirect",
+                description="Indirect dependency through helper.",
+            ),
+        )
+    )
+
+    result = validator.validate([hypothesis], report)
+
+    assert result[0]["status"] == "valid"
+    assert result[0]["errors"] == []
+    assert result[0]["warnings"] == []
+
+
+def test_prefers_direct_path_when_indirect_path_also_exists():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+
+    report["graph"]["edges"].extend(
+        [
+            {
+                "caller": "pricing.py:checkout:5",
+                "callee": "pricing.py:helper:3",
+            },
+            {
+                "caller": "pricing.py:helper:3",
+                "callee": "pricing.py:calculate_total:1",
+            },
+        ]
+    )
+
+    result = validator.validate(
+        [make_hypothesis()],
+        report,
+    )
+
+    assert result[0]["status"] == "valid"
+    assert result[0]["errors"] == []
+    assert result[0]["warnings"] == []
+
+
+def test_rejects_fabricated_dependency_relationship():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+
+    report["graph"]["edges"] = [
+        {
+            "caller": "pricing.py:checkout:5",
+            "callee": "pricing.py:helper:3",
+        },
+        {
+            "caller": "pricing.py:helper:3",
+            "callee": "pricing.py:calculate_total:1",
+        },
+    ]
+
+    hypothesis = make_hypothesis(
+        evidence_sources=(
+            EvidenceSource(
+                source_type="changed_function",
+                source_id="pricing.py:calculate_total:1",
+                relationship="changed",
+                description="Changed function.",
+            ),
+            EvidenceSource(
+                source_type="dependency_graph",
+                source_id="pricing.py:checkout:5",
+                relationship="direct",
+                description="Fabricated direct dependency.",
+            ),
+        )
+    )
+
+    result = validator.validate([hypothesis], report)
+
+    assert result[0]["status"] == "invalid"
+    assert any("relationship does not match" in error for error in result[0]["errors"])
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_rejects_mismatched_dependency_source_id():
+    validator = HypothesisValidator()
+
+    hypothesis = make_hypothesis(
+        evidence_sources=(
+            EvidenceSource(
+                source_type="changed_function",
+                source_id="pricing.py:calculate_total:1",
+                relationship="changed",
+                description="Changed function.",
+            ),
+            EvidenceSource(
+                source_type="dependency_graph",
+                source_id="pricing.py:fake_function:10",
+                relationship="direct",
+                description="Fabricated dependency source.",
+            ),
+        )
+    )
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+    )
+
+    assert result[0]["status"] == "invalid"
+    assert any(
+        "does not match the affected function" in error for error in result[0]["errors"]
+    )
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_missing_structured_provenance_remains_unresolved():
+    validator = HypothesisValidator()
+
+    hypothesis = make_hypothesis(
+        evidence_sources=(),
+    )
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+    )
+
+    assert result[0]["status"] == "unresolved"
+    assert result[0]["errors"] == []
+    assert result[0]["warnings"]
+    assert result[0]["regression_confirmed"] is False

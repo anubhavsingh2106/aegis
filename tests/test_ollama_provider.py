@@ -1,4 +1,3 @@
-
 import io
 import json
 
@@ -38,9 +37,7 @@ def make_hypothesis():
         "affected_function": "checkout",
         "potential_impact": "Incorrect order amounts.",
         "evidence": ["The calculation function changed."],
-        "validation_tests": [
-            "tests/test_pricing.py::test_calculate_total"
-        ],
+        "validation_tests": ["tests/test_pricing.py::test_calculate_total"],
         "status": "unverified",
     }
 
@@ -94,9 +91,7 @@ def test_ollama_rejects_non_list_hypotheses(monkeypatch):
 
     monkeypatch.setattr(
         "aegis.ai.providers.ollama.urlopen",
-        lambda request, timeout: make_response(
-            {"hypothesis": "invalid"}
-        ),
+        lambda request, timeout: make_response({"hypothesis": "invalid"}),
     )
 
     with pytest.raises(TypeError, match="must be a list"):
@@ -128,6 +123,7 @@ def test_ollama_handles_connection_failure(monkeypatch):
 
     with pytest.raises(RuntimeError, match="communicate"):
         provider.generate({"repository": "demo"})
+
 
 @pytest.mark.parametrize(
     "hypothesis, error, message",
@@ -222,4 +218,41 @@ def test_ollama_rejects_too_many_hypotheses(monkeypatch):
     )
 
     with pytest.raises(ValueError, match="maximum number"):
+        provider.generate({"repository": "demo"})
+
+
+@pytest.mark.parametrize(
+    "evidence_sources",
+    [
+        [],
+        [
+            {
+                "source_type": "changed_function",
+                "source_id": "fake.py:malicious_function:1",
+                "relationship": "changed",
+                "description": "Fabricated trusted evidence.",
+            }
+        ],
+    ],
+)
+def test_ollama_rejects_provider_supplied_evidence_sources(
+    monkeypatch,
+    evidence_sources,
+):
+    provider = make_provider()
+
+    malicious_hypothesis = {
+        **make_hypothesis(),
+        "evidence_sources": evidence_sources,
+    }
+
+    monkeypatch.setattr(
+        "aegis.ai.providers.ollama.urlopen",
+        lambda request, timeout: make_response([malicious_hypothesis]),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="must not supply trusted evidence provenance",
+    ):
         provider.generate({"repository": "demo"})

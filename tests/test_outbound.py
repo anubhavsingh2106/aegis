@@ -1,4 +1,3 @@
-
 import time
 
 import pytest
@@ -321,6 +320,7 @@ def test_unapproved_payload_cannot_be_consumed(tmp_path):
 
     assert not store.exists() or store.stat().st_size > 0
 
+
 def sample_hypothesis_candidate():
     return {
         "hypothesis": "Order totals may be calculated incorrectly.",
@@ -340,26 +340,20 @@ def sample_hypothesis_candidate():
 
 def test_preview_includes_hypothesis_candidates():
     package = sample_package()
-    package["hypothesis_candidates"] = [
-        sample_hypothesis_candidate()
-    ]
+    package["hypothesis_candidates"] = [sample_hypothesis_candidate()]
 
     preview = inspect_outbound_context(package)
 
     candidates = preview["payload"]["hypothesis_candidates"]
 
     assert len(candidates) == 1
-    assert candidates[0]["changed_function"] == (
-        "pricing.py:calculate_total"
-    )
+    assert candidates[0]["changed_function"] == ("pricing.py:calculate_total")
     assert candidates[0]["status"] == "unverified"
 
 
 def test_preview_redacts_secrets_in_hypothesis_candidates():
     package = sample_package()
-    package["hypothesis_candidates"] = [
-        sample_hypothesis_candidate()
-    ]
+    package["hypothesis_candidates"] = [sample_hypothesis_candidate()]
 
     preview = inspect_outbound_context(package)
 
@@ -371,9 +365,7 @@ def test_preview_redacts_secrets_in_hypothesis_candidates():
 
 def test_modified_hypothesis_candidate_invalidates_approval():
     package = sample_package()
-    package["hypothesis_candidates"] = [
-        sample_hypothesis_candidate()
-    ]
+    package["hypothesis_candidates"] = [sample_hypothesis_candidate()]
 
     preview = inspect_outbound_context(package)
 
@@ -383,9 +375,7 @@ def test_modified_hypothesis_candidate_invalidates_approval():
         signing_key=TEST_KEY,
     )
 
-    preview["payload"]["hypothesis_candidates"][0]["status"] = (
-        "modified"
-    )
+    preview["payload"]["hypothesis_candidates"][0]["status"] = "modified"
 
     assert not verify_outbound_approval(
         preview,
@@ -404,9 +394,7 @@ def test_preview_rejects_invalid_hypothesis_candidates():
 
 def test_preview_rejects_incomplete_hypothesis_candidate():
     package = sample_package()
-    package["hypothesis_candidates"] = [
-        {"hypothesis": "Incomplete candidate"}
-    ]
+    package["hypothesis_candidates"] = [{"hypothesis": "Incomplete candidate"}]
 
     with pytest.raises(ValueError, match="fields"):
         inspect_outbound_context(package)
@@ -420,4 +408,92 @@ def test_preview_rejects_invalid_candidate_evidence():
     package["hypothesis_candidates"] = [candidate]
 
     with pytest.raises(TypeError, match="evidence"):
+        inspect_outbound_context(package)
+
+
+def test_preview_redacts_secrets_in_evidence_sources():
+    package = sample_package()
+    candidate = sample_hypothesis_candidate()
+
+    candidate["evidence_sources"] = [
+        {
+            "source_type": "changed_function",
+            "source_id": 'API_KEY = "source-secret-value"',
+            "relationship": "changed",
+            "description": 'TOKEN = "description-secret-value"',
+        }
+    ]
+
+    package["hypothesis_candidates"] = [candidate]
+
+    preview = inspect_outbound_context(package)
+
+    source = preview["payload"]["hypothesis_candidates"][0]["evidence_sources"][0]
+
+    assert "source-secret-value" not in source["source_id"]
+    assert "description-secret-value" not in source["description"]
+    assert "[REDACTED]" in source["source_id"]
+    assert "[REDACTED]" in source["description"]
+
+
+def test_preview_preserves_valid_evidence_source_type():
+    package = sample_package()
+    candidate = sample_hypothesis_candidate()
+
+    candidate["evidence_sources"] = [
+        {
+            "source_type": "dependency_graph",
+            "source_id": "pricing.py:checkout:5",
+            "relationship": "direct",
+            "description": "Direct dependency identified.",
+        }
+    ]
+
+    package["hypothesis_candidates"] = [candidate]
+
+    preview = inspect_outbound_context(package)
+
+    source = preview["payload"]["hypothesis_candidates"][0]["evidence_sources"][0]
+
+    assert source["source_type"] == "dependency_graph"
+    assert source["source_id"] == "pricing.py:checkout:5"
+    assert source["relationship"] == "direct"
+
+
+def test_preview_rejects_malformed_evidence_sources():
+    package = sample_package()
+    candidate = sample_hypothesis_candidate()
+
+    candidate["evidence_sources"] = [
+        {
+            "source_type": "unknown_source",
+            "source_id": "pricing.py:checkout:5",
+            "relationship": "direct",
+            "description": "Invalid provenance.",
+        }
+    ]
+
+    package["hypothesis_candidates"] = [candidate]
+
+    with pytest.raises(ValueError):
+        inspect_outbound_context(package)
+
+
+def test_preview_rejects_unexpected_evidence_source_fields():
+    package = sample_package()
+    candidate = sample_hypothesis_candidate()
+
+    candidate["evidence_sources"] = [
+        {
+            "source_type": "dependency_graph",
+            "source_id": "pricing.py:checkout:5",
+            "relationship": "direct",
+            "description": "Valid dependency.",
+            "trusted": True,
+        }
+    ]
+
+    package["hypothesis_candidates"] = [candidate]
+
+    with pytest.raises(ValueError):
         inspect_outbound_context(package)

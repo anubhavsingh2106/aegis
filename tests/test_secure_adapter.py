@@ -1,4 +1,3 @@
-
 import copy
 
 import pytest
@@ -27,8 +26,7 @@ def make_package():
                 "end_line": 3,
                 "reason": "changed_function",
                 "source": (
-                    "def calculate_total(price, quantity):\n"
-                    "    return price * quantity"
+                    "def calculate_total(price, quantity):\n    return price * quantity"
                 ),
             }
         ],
@@ -55,9 +53,7 @@ def make_response():
 
 class FakeProvider:
     def __init__(self, response=None):
-        self.response = (
-            response if response is not None else make_response()
-        )
+        self.response = response if response is not None else make_response()
         self.calls = 0
         self.received_payload = None
 
@@ -266,17 +262,13 @@ def test_generated_candidates_reach_provider_only_after_approval(
         "candidate_tests": [
             {
                 "id": "tests/test_pricing.py:test_calculate_total:4",
-                "pytest_node_id": (
-                    "tests/test_pricing.py::test_calculate_total"
-                ),
+                "pytest_node_id": ("tests/test_pricing.py::test_calculate_total"),
             }
         ],
         "graph": {
             "edges": [
                 {
-                    "caller": (
-                        "tests/test_pricing.py:test_calculate_total:4"
-                    ),
+                    "caller": ("tests/test_pricing.py:test_calculate_total:4"),
                     "callee": "pricing.py:checkout:5",
                 },
                 {
@@ -339,10 +331,7 @@ def test_provider_receives_exact_approved_payload(tmp_path):
     assert provider.calls == 1
     assert provider.received_payload == expected_payload
     assert provider.received_payload is not preview["payload"]
-    assert (
-        provider.received_payload["snippets"]
-        is not preview["payload"]["snippets"]
-    )
+    assert provider.received_payload["snippets"] is not preview["payload"]["snippets"]
 
 
 def test_payload_mutation_after_snapshot_does_not_reach_provider(
@@ -369,3 +358,27 @@ def test_payload_mutation_after_snapshot_does_not_reach_provider(
     assert provider.calls == 1
     assert preview["payload"]["repository"] == "attacker-modified"
     assert provider.received_payload == expected_payload
+
+
+def test_adapter_rejects_provider_supplied_evidence_sources(tmp_path):
+    response = make_response()
+    response[0]["evidence_sources"] = [
+        {
+            "source_type": "changed_function",
+            "source_id": "fake.py:malicious_function:1",
+            "relationship": "changed",
+            "description": "Fabricated trusted evidence.",
+        }
+    ]
+
+    provider = FakeProvider(response=response)
+    adapter = make_adapter(provider, tmp_path)
+    preview, approval = make_approved_request()
+
+    with pytest.raises(
+        ValueError,
+        match="must not supply trusted evidence provenance",
+    ):
+        adapter.generate(preview, approval)
+
+    assert provider.calls == 1

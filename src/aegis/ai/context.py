@@ -1,4 +1,3 @@
-
 import re
 from collections import Counter
 from typing import Any
@@ -6,7 +5,7 @@ from typing import Any
 SECRET_ASSIGNMENT = re.compile(
     r"""(?i)(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|"""
     r"""client[_-]?secret|password|secret[_-]?key|"""
-    r"""private[_-]?key|refresh[_-]?token)\b[ \t]*[:=][ \t]*)"""
+    r"""private[_-]?key|refresh[_-]?token|token)\b[ \t]*[:=][ \t]*)"""
     r"""(["']?)([^"'\s,;#]+)(["']?)"""
 )
 
@@ -23,12 +22,7 @@ def redact_secrets(source: str) -> str:
     """Redact common credentials while preserving surrounding syntax."""
 
     def replace_assignment(match: re.Match) -> str:
-        return (
-            match.group(1)
-            + match.group(2)
-            + "[REDACTED]"
-            + match.group(4)
-        )
+        return match.group(1) + match.group(2) + "[REDACTED]" + match.group(4)
 
     source = SECRET_ASSIGNMENT.sub(replace_assignment, source)
 
@@ -61,10 +55,7 @@ def build_context_package(
             if not isinstance(item, dict):
                 continue
 
-            item_id = str(
-                item.get("id")
-                or f"{item.get('file')}:{item.get('name')}"
-            )
+            item_id = str(item.get("id") or f"{item.get('file')}:{item.get('name')}")
 
             if item_id in seen:
                 continue
@@ -103,9 +94,7 @@ def build_context_package(
 
         remaining -= min(original_length, remaining)
 
-    reason_counts = Counter(
-        snippet["reason"] for snippet in snippets
-    )
+    reason_counts = Counter(snippet["reason"] for snippet in snippets)
 
     selected_chars = max_chars - remaining
 
