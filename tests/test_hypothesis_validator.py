@@ -280,3 +280,121 @@ def test_rejects_correlated_test_with_fabricated_dependency_path():
 
     assert result[0]["status"] == "unresolved"
     assert result[0]["regression_confirmed"] is False
+
+
+def test_rejects_non_dictionary_graph():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+    report["graph"] = []
+
+    with pytest.raises(TypeError, match="graph must be a dictionary"):
+        validator.validate([make_hypothesis()], report)
+
+
+def test_rejects_non_list_graph_edges():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+    report["graph"]["edges"] = None
+
+    with pytest.raises(TypeError, match="graph edges must be a list"):
+        validator.validate([make_hypothesis()], report)
+
+
+def test_ignores_malformed_individual_edges_safely():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+    report["graph"]["edges"] = [
+        None,
+        {"caller": "pricing.py:checkout:5"},
+        {"caller": 123, "callee": "pricing.py:calculate_total:1"},
+    ]
+
+    result = validator.validate([make_hypothesis()], report)
+
+    assert result[0]["status"] == "unresolved"
+    assert result[0]["errors"] == []
+    assert result[0]["warnings"]
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_duplicate_edges_do_not_affect_validation():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+    report["graph"]["edges"].append(
+        {
+            "caller": "pricing.py:checkout:5",
+            "callee": "pricing.py:calculate_total:1",
+        }
+    )
+
+    result = validator.validate([make_hypothesis()], report)
+
+    assert result[0]["status"] == "valid"
+
+
+def test_self_referencing_edge_does_not_prove_dependency():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+    report["graph"]["edges"] = [
+        {
+            "caller": "pricing.py:checkout:5",
+            "callee": "pricing.py:checkout:5",
+        }
+    ]
+
+    result = validator.validate([make_hypothesis()], report)
+
+    assert result[0]["status"] == "unresolved"
+    assert result[0]["warnings"]
+
+
+def test_cyclic_graph_with_valid_path_does_not_loop():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+    report["graph"]["edges"].extend(
+        [
+            {
+                "caller": "pricing.py:calculate_total:1",
+                "callee": "pricing.py:checkout:5",
+            },
+            {
+                "caller": "pricing.py:checkout:5",
+                "callee": "pricing.py:calculate_total:1",
+            },
+        ]
+    )
+
+    result = validator.validate([make_hypothesis()], report)
+
+    assert result[0]["status"] == "valid"
+
+
+def test_missing_graph_produces_unresolved_hypothesis():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+    report.pop("graph")
+
+    result = validator.validate([make_hypothesis()], report)
+
+    assert result[0]["status"] == "unresolved"
+    assert result[0]["errors"] == []
+    assert result[0]["warnings"]
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_malformed_candidate_test_is_not_accepted():
+    validator = HypothesisValidator()
+    report = make_impact_report()
+    report["candidate_tests"] = [
+        {"pytest_node_id": "tests/test_pricing.py::test_calculate_total"}
+    ]
+
+    hypothesis = make_hypothesis(
+        affected_function="tests/test_pricing.py::test_calculate_total"
+    )
+
+    result = validator.validate([hypothesis], report)
+
+    assert result[0]["status"] == "invalid"
+    assert result[0]["errors"]
+    assert result[0]["regression_confirmed"] is False
