@@ -1,6 +1,64 @@
-
 from dataclasses import dataclass
 from typing import ClassVar
+
+
+@dataclass(frozen=True)
+class EvidenceSource:
+    """Structured provenance for hypothesis evidence."""
+
+    VALID_SOURCE_TYPES: ClassVar[set[str]] = {
+        "changed_function",
+        "dependency_graph",
+        "regression_correlation",
+    }
+
+    source_type: str
+    source_id: str
+    relationship: str
+    description: str
+
+    def __post_init__(self):
+        fields = {
+            "source_type": self.source_type,
+            "source_id": self.source_id,
+            "relationship": self.relationship,
+            "description": self.description,
+        }
+
+        for field, value in fields.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be a non-empty string")
+
+            if len(value) > 1000:
+                raise ValueError(f"{field} exceeds maximum length")
+
+        if self.source_type not in self.VALID_SOURCE_TYPES:
+            raise ValueError("Unsupported evidence source type")
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "EvidenceSource":
+        if not isinstance(data, dict):
+            raise TypeError("Evidence source must be a dictionary")
+
+        required = {
+            "source_type",
+            "source_id",
+            "relationship",
+            "description",
+        }
+
+        if data.keys() != required:
+            raise ValueError("Invalid evidence source fields")
+
+        return cls(**data)
+
+    def to_dict(self) -> dict:
+        return {
+            "source_type": self.source_type,
+            "source_id": self.source_id,
+            "relationship": self.relationship,
+            "description": self.description,
+        }
 
 
 @dataclass(frozen=True)
@@ -27,6 +85,7 @@ class FailureHypothesis:
     evidence: tuple[str, ...]
     validation_tests: tuple[str, ...]
     status: str = "unverified"
+    evidence_sources: tuple[EvidenceSource, ...] = ()
 
     def __post_init__(self):
         required_fields = {
@@ -38,14 +97,10 @@ class FailureHypothesis:
 
         for field, value in required_fields.items():
             if not isinstance(value, str) or not value.strip():
-                raise ValueError(
-                    f"{field} must be a non-empty string"
-                )
+                raise ValueError(f"{field} must be a non-empty string")
 
             if len(value) > self.MAX_TEXT_LENGTHS[field]:
-                raise ValueError(
-                    f"{field} exceeds maximum length"
-                )
+                raise ValueError(f"{field} exceeds maximum length")
 
         for field, values in (
             ("evidence", self.evidence),
@@ -70,32 +125,33 @@ class FailureHypothesis:
             )
 
             if len(values) > max_items:
-                raise ValueError(
-                    f"{field} exceeds maximum number of items"
-                )
-
-            item_name = (
-                "evidence item"
-                if field == "evidence"
-                else "validation test"
-            )
+                raise ValueError(f"{field} exceeds maximum number of items")
 
             for item in values:
                 if not isinstance(item, str) or not item.strip():
                     raise ValueError(
-                        f"Every item in {field} must be "
-                        "a non-empty string"
+                        f"Every item in {field} must be a non-empty string"
                     )
 
                 if len(item) > max_length:
-                    raise ValueError(
-                        f"{item_name} exceeds maximum length"
+                    item_name = (
+                        "evidence item" if field == "evidence" else "validation test"
                     )
+                    raise ValueError(f"{item_name} exceeds maximum length")
+
+        if not isinstance(self.evidence_sources, tuple):
+            raise TypeError("evidence_sources must be a tuple")
+
+        if len(self.evidence_sources) > 20:
+            raise ValueError("Too many evidence sources")
+
+        if not all(
+            isinstance(source, EvidenceSource) for source in self.evidence_sources
+        ):
+            raise TypeError("Every evidence source must be an EvidenceSource")
 
         if self.status != "unverified":
-            raise ValueError(
-                "AI-generated hypotheses must initially be unverified"
-            )
+            raise ValueError("AI-generated hypotheses must initially be unverified")
 
     @classmethod
     def from_dict(cls, data: dict) -> "FailureHypothesis":
@@ -114,29 +170,31 @@ class FailureHypothesis:
             "status",
         }
 
+        allowed_fields = required_fields | {"evidence_sources"}
+
         missing = required_fields - data.keys()
+        unexpected = data.keys() - allowed_fields
 
         if missing:
-            raise ValueError(
-                f"Missing hypothesis fields: {', '.join(sorted(missing))}"
-            )
-
-        unexpected = data.keys() - required_fields
+            raise ValueError(f"Missing hypothesis fields: {', '.join(sorted(missing))}")
 
         if unexpected:
             raise ValueError(
-                f"Unexpected hypothesis fields: "
-                f"{', '.join(sorted(unexpected))}"
+                f"Unexpected hypothesis fields: {', '.join(sorted(unexpected))}"
             )
 
         evidence = data["evidence"]
         validation_tests = data["validation_tests"]
+        evidence_sources = data.get("evidence_sources", [])
 
         if not isinstance(evidence, list):
             raise TypeError("evidence must be a list")
 
         if not isinstance(validation_tests, list):
             raise TypeError("validation_tests must be a list")
+
+        if not isinstance(evidence_sources, list):
+            raise TypeError("evidence_sources must be a list")
 
         return cls(
             hypothesis=data["hypothesis"],
@@ -146,10 +204,13 @@ class FailureHypothesis:
             evidence=tuple(evidence),
             validation_tests=tuple(validation_tests),
             status=data["status"],
+            evidence_sources=tuple(
+                EvidenceSource.from_dict(source) for source in evidence_sources
+            ),
         )
 
     def to_dict(self) -> dict:
-        """Convert the hypothesis into JSON-compatible data."""
+        """Convert the hypothesis into serializable dictionary data."""
 
         return {
             "hypothesis": self.hypothesis,
@@ -159,4 +220,5 @@ class FailureHypothesis:
             "evidence": list(self.evidence),
             "validation_tests": list(self.validation_tests),
             "status": self.status,
+            "evidence_sources": [source.to_dict() for source in self.evidence_sources],
         }

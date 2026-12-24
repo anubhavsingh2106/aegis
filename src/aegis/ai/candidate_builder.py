@@ -1,5 +1,15 @@
-
 import networkx as nx
+
+
+def _get_dependency_relationship(graph, source, target):
+    """Determine whether a dependency path is direct or indirect."""
+
+    try:
+        path = nx.shortest_path(graph, source=source, target=target)
+    except (nx.NetworkXNoPath, nx.NodeNotFound):
+        return "unknown"
+
+    return "direct" if len(path) == 2 else "indirect"
 
 
 def build_hypothesis_candidates(
@@ -23,9 +33,7 @@ def build_hypothesis_candidates(
     )
     candidate_tests = impact_report.get("candidate_tests", [])
 
-    correlations = (
-        regression_analysis or {}
-    ).get("correlations", [])
+    correlations = (regression_analysis or {}).get("correlations", [])
 
     correlated_pairs = {
         (
@@ -33,8 +41,7 @@ def build_hypothesis_candidates(
             correlation.get("test"),
         )
         for correlation in correlations
-        if correlation.get("changed_function", {}).get("id")
-        and correlation.get("test")
+        if correlation.get("changed_function", {}).get("id") and correlation.get("test")
     }
 
     for changed in changed_functions:
@@ -79,6 +86,12 @@ def build_hypothesis_candidates(
             if not relevant_tests:
                 continue
 
+            relationship = _get_dependency_relationship(
+                graph,
+                affected_id,
+                changed_id,
+            )
+
             candidates.append(
                 {
                     "hypothesis": (
@@ -94,6 +107,25 @@ def build_hypothesis_candidates(
                     "evidence": [
                         f"Changed function: {changed_id}",
                         f"Potentially affected caller: {affected_id}",
+                    ],
+                    "evidence_sources": [
+                        {
+                            "source_type": "changed_function",
+                            "source_id": changed_id,
+                            "relationship": "changed",
+                            "description": (
+                                "Function identified in the changed-functions analysis."
+                            ),
+                        },
+                        {
+                            "source_type": "dependency_graph",
+                            "source_id": affected_id,
+                            "relationship": relationship,
+                            "description": (
+                                "Dependency relationship between "
+                                "the affected caller and changed function."
+                            ),
+                        },
                     ],
                     "validation_tests": relevant_tests,
                     "status": "unverified",
@@ -115,6 +147,11 @@ def build_hypothesis_candidates(
 
         seen.add(key)
 
+        relationship = correlation.get("relationship", "unknown")
+        correlation_evidence = correlation.get("evidence") or (
+            "Regression analysis recorded a dependency correlation."
+        )
+
         candidates.append(
             {
                 "hypothesis": (
@@ -128,15 +165,28 @@ def build_hypothesis_candidates(
                     "function through the dependency graph."
                 ),
                 "evidence": [
-                    correlation.get("evidence", ""),
+                    correlation_evidence,
                     (
                         "Failure classification: "
                         f"{correlation.get('failure_classification', 'unknown')}"
                     ),
-                    (
-                        "Dependency relationship: "
-                        f"{correlation.get('relationship', 'unknown')}"
-                    ),
+                    (f"Dependency relationship: {relationship}"),
+                ],
+                "evidence_sources": [
+                    {
+                        "source_type": "changed_function",
+                        "source_id": changed_id,
+                        "relationship": "changed",
+                        "description": (
+                            "Function identified in the changed-functions analysis."
+                        ),
+                    },
+                    {
+                        "source_type": "regression_correlation",
+                        "source_id": test_name,
+                        "relationship": relationship,
+                        "description": correlation_evidence,
+                    },
                 ],
                 "validation_tests": [test_name],
                 "status": "unverified",

@@ -1,4 +1,3 @@
-
 import hashlib
 import hmac
 import json
@@ -9,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from aegis.ai.context import redact_secrets
+from aegis.ai.hypotheses import EvidenceSource
 
 
 def payload_fingerprint(payload: dict[str, Any]) -> str:
@@ -25,13 +25,9 @@ def payload_fingerprint(payload: dict[str, Any]) -> str:
             ensure_ascii=False,
         )
     except (TypeError, ValueError) as exc:
-        raise ValueError(
-            "Payload must contain JSON-serializable data"
-        ) from exc
+        raise ValueError("Payload must contain JSON-serializable data") from exc
 
-    return hashlib.sha256(
-        canonical_payload.encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
 
 
 def _sanitize_hypothesis_candidates(
@@ -40,9 +36,7 @@ def _sanitize_hypothesis_candidates(
     """Validate and redact structured hypothesis candidates."""
 
     if not isinstance(candidates, list):
-        raise TypeError(
-            "Invalid context package: hypothesis_candidates must be a list"
-        )
+        raise TypeError("Invalid context package: hypothesis_candidates must be a list")
 
     required_fields = {
         "hypothesis",
@@ -58,14 +52,15 @@ def _sanitize_hypothesis_candidates(
 
     for candidate in candidates:
         if not isinstance(candidate, dict):
-            raise TypeError(
-                "Invalid context package: invalid hypothesis candidate"
-            )
+            raise TypeError("Invalid context package: invalid hypothesis candidate")
 
-        if set(candidate) != required_fields:
-            raise ValueError(
-                "Invalid hypothesis candidate fields"
-            )
+        allowed_fields = required_fields | {"evidence_sources"}
+
+        if not required_fields.issubset(candidate):
+            raise ValueError("Invalid hypothesis candidate fields")
+
+        if set(candidate) - allowed_fields:
+            raise ValueError("Invalid hypothesis candidate fields")
 
         for field in (
             "hypothesis",
@@ -80,40 +75,50 @@ def _sanitize_hypothesis_candidates(
                 )
 
         for field in ("evidence", "validation_tests"):
-            if (
-                not isinstance(candidate[field], list)
-                or not all(
-                    isinstance(item, str)
-                    for item in candidate[field]
-                )
+            if not isinstance(candidate[field], list) or not all(
+                isinstance(item, str) for item in candidate[field]
             ):
                 raise TypeError(
                     f"Invalid hypothesis candidate: {field} must be a list of strings"
                 )
 
-        safe_candidates.append(
-            {
-                "hypothesis": redact_secrets(candidate["hypothesis"]),
-                "changed_function": redact_secrets(
-                    candidate["changed_function"]
-                ),
-                "affected_function": redact_secrets(
-                    candidate["affected_function"]
-                ),
-                "potential_impact": redact_secrets(
-                    candidate["potential_impact"]
-                ),
-                "evidence": [
-                    redact_secrets(item)
-                    for item in candidate["evidence"]
-                ],
-                "validation_tests": [
-                    redact_secrets(item)
-                    for item in candidate["validation_tests"]
-                ],
-                "status": redact_secrets(candidate["status"]),
-            }
-        )
+        evidence_sources = candidate.get("evidence_sources", [])
+
+        if not isinstance(evidence_sources, list):
+            raise TypeError(
+                "Invalid hypothesis candidate: evidence_sources must be a list"
+            )
+
+        safe_sources = []
+
+        for source in evidence_sources:
+            validated_source = EvidenceSource.from_dict(source)
+
+            safe_sources.append(
+                {
+                    "source_type": validated_source.source_type,
+                    "source_id": redact_secrets(validated_source.source_id),
+                    "relationship": redact_secrets(validated_source.relationship),
+                    "description": redact_secrets(validated_source.description),
+                }
+            )
+
+        safe_candidate = {
+            "hypothesis": redact_secrets(candidate["hypothesis"]),
+            "changed_function": redact_secrets(candidate["changed_function"]),
+            "affected_function": redact_secrets(candidate["affected_function"]),
+            "potential_impact": redact_secrets(candidate["potential_impact"]),
+            "evidence": [redact_secrets(item) for item in candidate["evidence"]],
+            "validation_tests": [
+                redact_secrets(item) for item in candidate["validation_tests"]
+            ],
+            "status": redact_secrets(candidate["status"]),
+        }
+
+        if "evidence_sources" in candidate:
+            safe_candidate["evidence_sources"] = safe_sources
+
+        safe_candidates.append(safe_candidate)
 
     return safe_candidates
 
@@ -142,10 +147,7 @@ def _validate_provider_identity(
     ):
         raise ValueError("Invalid provider identity")
 
-    return {
-        key: provider_identity[key].strip()
-        for key in sorted(required_fields)
-    }
+    return {key: provider_identity[key].strip() for key in sorted(required_fields)}
 
 
 def inspect_outbound_context(
@@ -162,24 +164,18 @@ def inspect_outbound_context(
     snippets = package.get("snippets", [])
 
     if not isinstance(snippets, list):
-        raise TypeError(
-            "Invalid context package: snippets must be a list"
-        )
+        raise TypeError("Invalid context package: snippets must be a list")
 
     safe_snippets = []
 
     for snippet in snippets:
         if not isinstance(snippet, dict):
-            raise TypeError(
-                "Invalid context package: invalid snippet"
-            )
+            raise TypeError("Invalid context package: invalid snippet")
 
         source = snippet.get("source", "")
 
         if not isinstance(source, str):
-            raise TypeError(
-                "Invalid context package: invalid source"
-            )
+            raise TypeError("Invalid context package: invalid source")
 
         safe_snippets.append(
             {
@@ -209,9 +205,7 @@ def inspect_outbound_context(
 
     return {
         "destination": (
-            provider_identity["base_url"]
-            if provider_identity is not None
-            else None
+            provider_identity["base_url"] if provider_identity is not None else None
         ),
         "approval_required": True,
         "approved": False,
@@ -285,12 +279,9 @@ def create_outbound_approval(
 
     current_fingerprint = payload_fingerprint(payload)
 
-    if (
-        not isinstance(stored_fingerprint, str)
-        or not hmac.compare_digest(
-            stored_fingerprint,
-            current_fingerprint,
-        )
+    if not isinstance(stored_fingerprint, str) or not hmac.compare_digest(
+        stored_fingerprint,
+        current_fingerprint,
     ):
         raise PermissionError("Preview payload integrity check failed")
 

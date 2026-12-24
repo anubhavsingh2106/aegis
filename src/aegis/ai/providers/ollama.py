@@ -32,7 +32,11 @@ Every array item must contain exactly these fields:
   "validation_tests": ["string"],
   "status": "unverified"
 }
+
+Do not generate evidence_sources. Evidence provenance is
+created separately by trusted Aegis repository analysis.
 """
+
 
 class OllamaProvider:
     """Generate Aegis hypotheses using a local Ollama model."""
@@ -108,17 +112,11 @@ class OllamaProvider:
                 request,
                 timeout=self.config.timeout,
             ) as response:
-                raw_response = response.read(
-                    self.MAX_RESPONSE_BYTES + 1
-                )
+                raw_response = response.read(self.MAX_RESPONSE_BYTES + 1)
         except HTTPError as exc:
-            raise RuntimeError(
-                f"Ollama returned HTTP status {exc.code}"
-            ) from None
+            raise RuntimeError(f"Ollama returned HTTP status {exc.code}") from None
         except (URLError, TimeoutError, OSError):
-            raise RuntimeError(
-                "Could not communicate with the Ollama server"
-            ) from None
+            raise RuntimeError("Could not communicate with the Ollama server") from None
 
         if len(raw_response) > self.MAX_RESPONSE_BYTES:
             raise ValueError("AI response exceeds the size limit")
@@ -126,9 +124,7 @@ class OllamaProvider:
         try:
             result = json.loads(raw_response)
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise ValueError(
-                "Ollama returned invalid JSON"
-            ) from exc
+            raise ValueError("Ollama returned invalid JSON") from exc
 
         if not isinstance(result, dict):
             raise TypeError("Invalid Ollama response structure")
@@ -146,28 +142,27 @@ class OllamaProvider:
         try:
             hypotheses = json.loads(content)
         except json.JSONDecodeError as exc:
-            raise ValueError(
-                "Ollama returned invalid hypothesis JSON"
-            ) from exc
+            raise ValueError("Ollama returned invalid hypothesis JSON") from exc
 
         if not isinstance(hypotheses, list):
-            raise TypeError(
-                "Ollama hypotheses response must be a list"
-            )
+            raise TypeError("Ollama hypotheses response must be a list")
         if len(hypotheses) > self.MAX_HYPOTHESES:
-            raise ValueError(
-                "Ollama response exceeds the maximum number of hypotheses"
-            )
+            raise ValueError("Ollama response exceeds the maximum number of hypotheses")
 
         validated_hypotheses = []
 
         for item in hypotheses:
             if not isinstance(item, dict):
-                raise TypeError(
-                    "Every generated hypothesis must be a dictionary"
-                )
+                raise TypeError("Every generated hypothesis must be a dictionary")
+
+            if "evidence_sources" in item:
+                raise ValueError("Ollama must not supply trusted evidence provenance")
 
             validated = FailureHypothesis.from_dict(item)
-            validated_hypotheses.append(validated.to_dict())
+            serialized = validated.to_dict()
+
+            serialized.pop("evidence_sources", None)
+
+            validated_hypotheses.append(serialized)
 
         return validated_hypotheses

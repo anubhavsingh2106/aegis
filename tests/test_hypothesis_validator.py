@@ -1,6 +1,6 @@
 import pytest
 
-from aegis.ai.hypotheses import FailureHypothesis
+from aegis.ai.hypotheses import EvidenceSource, FailureHypothesis
 from aegis.ai.hypothesis_validator import HypothesisValidator
 
 
@@ -9,7 +9,26 @@ def make_hypothesis(
     affected_function="pricing.py:checkout:5",
     evidence=None,
     validation_tests=None,
+    evidence_sources=None,
 ):
+    if evidence_sources is None and evidence is None:
+        evidence_sources = (
+            EvidenceSource(
+                source_type="changed_function",
+                source_id=changed_function,
+                relationship="changed",
+                description="Function identified in changed-functions analysis.",
+            ),
+            EvidenceSource(
+                source_type="dependency_graph",
+                source_id=affected_function,
+                relationship="direct",
+                description="Direct dependency from affected caller to changed function.",
+            ),
+        )
+    else:
+        evidence_sources = tuple(evidence_sources or ())
+
     return FailureHypothesis(
         hypothesis="Order totals may be calculated incorrectly.",
         changed_function=changed_function,
@@ -26,6 +45,7 @@ def make_hypothesis(
             validation_tests or ["tests/test_pricing.py::test_calculate_total"]
         ),
         status="unverified",
+        evidence_sources=evidence_sources,
     )
 
 
@@ -136,8 +156,21 @@ def test_accepts_correlated_test_as_affected_reference():
             "Changed function: pricing.py:calculate_total:1",
             f"Affected test: {test_id}",
         ],
+        evidence_sources=(
+            EvidenceSource(
+                source_type="changed_function",
+                source_id="pricing.py:calculate_total:1",
+                relationship="changed",
+                description="Function identified in changed-functions analysis.",
+            ),
+            EvidenceSource(
+                source_type="regression_correlation",
+                source_id=test_id,
+                relationship="direct",
+                description="Direct dependency path found.",
+            ),
+        ),
     )
-
     regression_analysis = {
         "correlations": [
             {
