@@ -1,4 +1,3 @@
-
 import pytest
 
 from aegis.ai.generator import (
@@ -19,8 +18,8 @@ def make_candidate():
         "affected_function": "pricing.py:checkout:5",
         "potential_impact": "Incorrect order amounts.",
         "evidence": [
-            "checkout calls calculate_total",
-            "calculate_total was modified",
+            "Affected caller: pricing.py:checkout:5",
+            "Changed function: pricing.py:calculate_total:1",
         ],
         "validation_tests": [
             "tests/test_pricing.py::test_calculate_total",
@@ -48,9 +47,7 @@ def make_impact_report():
         "candidate_tests": [
             {
                 "id": "tests/test_pricing.py:test_calculate_total:4",
-                "pytest_node_id": (
-                    "tests/test_pricing.py::test_calculate_total"
-                ),
+                "pytest_node_id": ("tests/test_pricing.py::test_calculate_total"),
             }
         ],
         "graph": {
@@ -73,9 +70,7 @@ def test_generates_hypotheses_from_impact_report():
 
     assert len(result) == 1
     assert result[0].status == "unverified"
-    assert result[0].changed_function == (
-        "pricing.py:calculate_total:1"
-    )
+    assert result[0].changed_function == ("pricing.py:calculate_total:1")
 
 
 def test_generates_no_hypotheses_for_empty_report():
@@ -105,9 +100,7 @@ def test_generates_failure_backed_hypothesis():
         "correlations": [
             {
                 "test": "tests/test_pricing.py::test_calculate_total",
-                "changed_function": {
-                    "id": "pricing.py:calculate_total:1"
-                },
+                "changed_function": {"id": "pricing.py:calculate_total:1"},
                 "relationship": "direct",
                 "failure_classification": "new_failure",
                 "evidence": "Direct dependency path found.",
@@ -132,9 +125,11 @@ def test_local_generator_still_validates_candidates():
     candidate["status"] = "confirmed"
 
     with pytest.raises(ValueError, match="unverified"):
-        generator.generate({
-            "hypothesis_candidates": [candidate],
-        })
+        generator.generate(
+            {
+                "hypothesis_candidates": [candidate],
+            }
+        )
 
 
 def test_approved_generation_uses_secure_adapter():
@@ -211,6 +206,7 @@ def test_approved_generation_propagates_adapter_errors():
             FakeAdapter(),
         )
 
+
 def test_prepares_preview_with_generated_candidates():
     context_package = {
         "repository": "demo",
@@ -231,9 +227,7 @@ def test_prepares_preview_with_generated_candidates():
 
     assert len(candidates) == 1
     assert candidates[0]["status"] == "unverified"
-    assert candidates[0]["changed_function"] == (
-        "pricing.py:calculate_total:1"
-    )
+    assert candidates[0]["changed_function"] == ("pricing.py:calculate_total:1")
 
 
 def test_prepared_preview_contains_regression_evidence():
@@ -241,9 +235,7 @@ def test_prepared_preview_contains_regression_evidence():
         "correlations": [
             {
                 "test": "tests/test_pricing.py::test_calculate_total",
-                "changed_function": {
-                    "id": "pricing.py:calculate_total:1"
-                },
+                "changed_function": {"id": "pricing.py:calculate_total:1"},
                 "relationship": "direct",
                 "failure_classification": "new_failure",
                 "evidence": "Direct dependency path found.",
@@ -264,9 +256,7 @@ def test_prepared_preview_contains_regression_evidence():
 
     assert len(candidates) == 1
     assert candidates[0]["status"] == "unverified"
-    assert "Direct dependency path found." in (
-        candidates[0]["evidence"]
-    )
+    assert "Direct dependency path found." in (candidates[0]["evidence"])
 
 
 def test_preview_preparation_rejects_invalid_impact_report():
@@ -306,9 +296,7 @@ def test_marks_invalid_generated_hypothesis():
             candidate = make_candidate()
             candidate["changed_function"] = "unknown.py:missing:1"
 
-            return [
-                FailureHypothesis.from_dict(candidate)
-            ]
+            return [FailureHypothesis.from_dict(candidate)]
 
     result = generate_validated_hypotheses(
         make_impact_report(),
@@ -329,9 +317,7 @@ def test_marks_unresolved_generated_hypothesis():
                 "An unrelated observation without repository references."
             ]
 
-            return [
-                FailureHypothesis.from_dict(candidate)
-            ]
+            return [FailureHypothesis.from_dict(candidate)]
 
     result = generate_validated_hypotheses(
         make_impact_report(),

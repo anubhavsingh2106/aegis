@@ -521,7 +521,10 @@ def test_cli_validates_hypotheses_without_verification(
             {"id": "f2", "name": "checkout"},
         ],
         "candidate_tests": [
-            {"pytest_node_id": test_id},
+            {
+                "id": "tests/test_app.py:test_checkout:4",
+                "pytest_node_id": test_id,
+            },
         ],
     }
 
@@ -531,7 +534,10 @@ def test_cli_validates_hypotheses_without_verification(
             "changed_function": "f1",
             "affected_function": "f2",
             "potential_impact": "Incorrect checkout totals.",
-            "evidence": ["f1"],
+            "evidence": [
+                "Changed function: f1",
+                "Affected caller: f2",
+            ],
             "validation_tests": [test_id],
             "status": "unverified",
         }
