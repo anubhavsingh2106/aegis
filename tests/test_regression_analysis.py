@@ -1,3 +1,4 @@
+import pytest
 
 from aegis.verification.regression_analysis import correlate_failures
 
@@ -13,9 +14,7 @@ def make_report():
                 "name": "test_calculate_total",
                 "qualified_name": "test_calculate_total",
                 "file": "tests/test_pricing.py",
-                "pytest_node_id": (
-                    "tests/test_pricing.py::test_calculate_total"
-                ),
+                "pytest_node_id": ("tests/test_pricing.py::test_calculate_total"),
             }
         ],
         "changed_functions": [
@@ -87,10 +86,7 @@ def test_reports_missing_dependency_path():
 
     assert report["status"] == "uncorrelated"
     assert len(report["unmatched_failures"]) == 1
-    assert (
-        report["unmatched_failures"][0]["classification"]
-        == "new_failure"
-    )
+    assert report["unmatched_failures"][0]["classification"] == "new_failure"
 
 
 def test_reports_no_failures():
@@ -126,14 +122,10 @@ def test_classifies_pre_existing_failure():
     )
 
     assert (
-        report["failure_classifications"][0]["classification"]
-        == "pre_existing_failure"
+        report["failure_classifications"][0]["classification"] == "pre_existing_failure"
     )
 
-    assert (
-        report["correlations"][0]["failure_classification"]
-        == "pre_existing_failure"
-    )
+    assert report["correlations"][0]["failure_classification"] == "pre_existing_failure"
 
 
 def test_classifies_failure_as_unverified_when_baseline_is_unknown():
@@ -154,8 +146,7 @@ def test_classifies_failure_as_unverified_when_baseline_is_unknown():
     )
 
     assert (
-        report["failure_classifications"][0]["classification"]
-        == "unverified_failure"
+        report["failure_classifications"][0]["classification"] == "unverified_failure"
     )
 
 
@@ -177,8 +168,7 @@ def test_classifies_failure_as_unverified_when_baseline_test_is_missing():
     )
 
     assert (
-        report["failure_classifications"][0]["classification"]
-        == "unverified_failure"
+        report["failure_classifications"][0]["classification"] == "unverified_failure"
     )
 
 
@@ -221,9 +211,7 @@ def test_correlates_multiple_failures_with_changed_function():
     assert len(report["correlations"]) == 2
     assert len(report["unmatched_failures"]) == 0
 
-    correlated_tests = {
-        item["test"] for item in report["correlations"]
-    }
+    correlated_tests = {item["test"] for item in report["correlations"]}
 
     assert correlated_tests == {
         "tests/test_pricing.py::test_calculate_total",
@@ -270,6 +258,7 @@ def test_correlates_failure_through_indirect_dependency_path():
     assert correlation["confidence_score"] == 85
     assert correlation["confidence_level"] == "high"
 
+
 def test_selects_shortest_dependency_path():
     impact = make_report()
 
@@ -314,6 +303,7 @@ def test_selects_shortest_dependency_path():
     assert correlation["relationship"] == "indirect"
     assert correlation["causality_confirmed"] is False
 
+
 def test_correlates_failure_with_multiple_matching_candidates():
     impact = make_report()
 
@@ -323,9 +313,7 @@ def test_correlates_failure_with_multiple_matching_candidates():
             "name": "test_calculate_total",
             "qualified_name": "test_calculate_total",
             "file": "tests/test_pricing.py",
-            "pytest_node_id": (
-                "tests/test_pricing.py::test_calculate_total"
-            ),
+            "pytest_node_id": ("tests/test_pricing.py::test_calculate_total"),
         }
     )
 
@@ -346,25 +334,19 @@ def test_correlates_failure_with_multiple_matching_candidates():
     assert report["status"] == "correlated"
     assert len(report["correlations"]) == 2
 
-    correlated_tests = {
-        item["test"] for item in report["correlations"]
-    }
+    correlated_tests = {item["test"] for item in report["correlations"]}
 
     assert correlated_tests == {
         "tests/test_pricing.py::test_calculate_total",
     }
 
-    assert all(
-        item["causality_confirmed"] is False
-        for item in report["correlations"]
-    )
+    assert all(item["causality_confirmed"] is False for item in report["correlations"])
+
 
 def test_duplicate_candidate_records_produce_duplicate_correlations():
     impact = make_report()
 
-    impact["candidate_tests"].append(
-        impact["candidate_tests"][0].copy()
-    )
+    impact["candidate_tests"].append(impact["candidate_tests"][0].copy())
 
     report = correlate_failures(
         impact,
@@ -373,6 +355,7 @@ def test_duplicate_candidate_records_produce_duplicate_correlations():
 
     assert report["status"] == "correlated"
     assert len(report["correlations"]) == 1
+
 
 def test_preserves_separate_failures_with_same_dependency_path():
     impact = make_report()
@@ -390,9 +373,94 @@ def test_preserves_separate_failures_with_same_dependency_path():
     assert len(report["correlations"]) == 2
 
     assert all(
-        item["dependency_path"] == [
+        item["dependency_path"]
+        == [
             "test-node",
             "changed-node",
         ]
         for item in report["correlations"]
     )
+
+
+@pytest.mark.parametrize("graph_value", [None, [], "invalid"])
+def test_rejects_graph_with_invalid_type(graph_value):
+    impact = make_report()
+    impact["graph"] = graph_value
+
+    with pytest.raises(TypeError, match="graph must be a dictionary"):
+        correlate_failures(impact, make_verification())
+
+
+@pytest.mark.parametrize("edges_value", [None, {}, "invalid"])
+def test_rejects_edges_with_invalid_type(edges_value):
+    impact = make_report()
+    impact["graph"]["edges"] = edges_value
+
+    with pytest.raises(TypeError, match="graph edges must be a list"):
+        correlate_failures(impact, make_verification())
+
+
+def test_rejects_dependency_edge_with_invalid_type():
+    impact = make_report()
+    impact["graph"]["edges"] = [None]
+
+    with pytest.raises(
+        TypeError,
+        match="Every dependency edge must be a dictionary",
+    ):
+        correlate_failures(impact, make_verification())
+
+
+@pytest.mark.parametrize(
+    "edge",
+    [
+        {"caller": "test-node"},
+        {"callee": "changed-node"},
+        {},
+    ],
+)
+def test_rejects_dependency_edge_with_missing_fields(edge):
+    impact = make_report()
+    impact["graph"]["edges"] = [edge]
+
+    with pytest.raises(
+        ValueError,
+        match="Every dependency edge must contain caller and callee",
+    ):
+        correlate_failures(impact, make_verification())
+
+
+@pytest.mark.parametrize(
+    "edge",
+    [
+        {"caller": 123, "callee": "changed-node"},
+        {"caller": "test-node", "callee": None},
+    ],
+)
+def test_rejects_non_string_dependency_node_identifiers(edge):
+    impact = make_report()
+    impact["graph"]["edges"] = [edge]
+
+    with pytest.raises(
+        TypeError,
+        match="Dependency node identifiers must be strings",
+    ):
+        correlate_failures(impact, make_verification())
+
+
+@pytest.mark.parametrize(
+    "edge",
+    [
+        {"caller": "", "callee": "changed-node"},
+        {"caller": "test-node", "callee": ""},
+    ],
+)
+def test_rejects_empty_dependency_node_identifiers(edge):
+    impact = make_report()
+    impact["graph"]["edges"] = [edge]
+
+    with pytest.raises(
+        ValueError,
+        match="Dependency node identifiers cannot be empty",
+    ):
+        correlate_failures(impact, make_verification())

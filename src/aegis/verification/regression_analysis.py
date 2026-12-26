@@ -44,10 +44,35 @@ def correlate_failures(
     candidates = impact_report.get("candidate_tests", [])
     changed_functions = impact_report.get("changed_functions", [])
 
+    graph_data = impact_report.get("graph", {})
+
+    if not isinstance(graph_data, dict):
+        raise TypeError("graph must be a dictionary")
+
+    edges = graph_data.get("edges", [])
+
+    if not isinstance(edges, list):
+        raise TypeError("graph edges must be a list")
+
     graph = nx.DiGraph()
 
-    for edge in impact_report.get("graph", {}).get("edges", []):
-        graph.add_edge(edge["caller"], edge["callee"])
+    for edge in edges:
+        if not isinstance(edge, dict):
+            raise TypeError("Every dependency edge must be a dictionary")
+
+        if "caller" not in edge or "callee" not in edge:
+            raise ValueError("Every dependency edge must contain caller and callee")
+
+        caller = edge["caller"]
+        callee = edge["callee"]
+
+        if not isinstance(caller, str) or not isinstance(callee, str):
+            raise TypeError("Dependency node identifiers must be strings")
+
+        if not caller or not callee:
+            raise ValueError("Dependency node identifiers cannot be empty")
+
+        graph.add_edge(caller, callee)
 
     correlations = []
     unmatched_failures = []
