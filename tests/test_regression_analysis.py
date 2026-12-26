@@ -269,3 +269,47 @@ def test_correlates_failure_through_indirect_dependency_path():
     assert correlation["causality_confirmed"] is False
     assert correlation["confidence_score"] == 85
     assert correlation["confidence_level"] == "high"
+
+def test_selects_shortest_dependency_path():
+    impact = make_report()
+
+    impact["graph"]["edges"] = [
+        {
+            "caller": "test-node",
+            "callee": "helper-a",
+        },
+        {
+            "caller": "helper-a",
+            "callee": "changed-node",
+        },
+        {
+            "caller": "test-node",
+            "callee": "helper-b",
+        },
+        {
+            "caller": "helper-b",
+            "callee": "helper-c",
+        },
+        {
+            "caller": "helper-c",
+            "callee": "changed-node",
+        },
+    ]
+
+    report = correlate_failures(
+        impact,
+        make_verification(),
+    )
+
+    assert report["status"] == "correlated"
+    assert len(report["correlations"]) == 1
+
+    correlation = report["correlations"][0]
+
+    assert correlation["dependency_path"] == [
+        "test-node",
+        "helper-a",
+        "changed-node",
+    ]
+    assert correlation["relationship"] == "indirect"
+    assert correlation["causality_confirmed"] is False
