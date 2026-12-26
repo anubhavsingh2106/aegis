@@ -313,3 +313,48 @@ def test_selects_shortest_dependency_path():
     ]
     assert correlation["relationship"] == "indirect"
     assert correlation["causality_confirmed"] is False
+
+def test_correlates_failure_with_multiple_matching_candidates():
+    impact = make_report()
+
+    impact["candidate_tests"].append(
+        {
+            "id": "second-test-node",
+            "name": "test_calculate_total",
+            "qualified_name": "test_calculate_total",
+            "file": "tests/test_pricing.py",
+            "pytest_node_id": (
+                "tests/test_pricing.py::test_calculate_total"
+            ),
+        }
+    )
+
+    impact["graph"]["edges"].extend(
+        [
+            {
+                "caller": "second-test-node",
+                "callee": "changed-node",
+            }
+        ]
+    )
+
+    report = correlate_failures(
+        impact,
+        make_verification(),
+    )
+
+    assert report["status"] == "correlated"
+    assert len(report["correlations"]) == 2
+
+    correlated_tests = {
+        item["test"] for item in report["correlations"]
+    }
+
+    assert correlated_tests == {
+        "tests/test_pricing.py::test_calculate_total",
+    }
+
+    assert all(
+        item["causality_confirmed"] is False
+        for item in report["correlations"]
+    )
