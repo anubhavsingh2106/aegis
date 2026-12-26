@@ -54,6 +54,7 @@ def correlate_failures(
     failure_classifications = []
 
     for failure in failures:
+        correlation_keys = set()
         classification = _classify_failure(failure, baseline)
 
         failure_classifications.append(
@@ -109,6 +110,18 @@ def correlate_failures(
                 relationship = (
                     "direct" if len(path) == 2 else "indirect"
                 )
+
+                correlation_key = (
+                    candidate["pytest_node_id"],
+                    changed_id,
+                    tuple(path),
+                )
+
+                if correlation_key in correlation_keys:
+                    matched = True
+                    continue
+
+                correlation_keys.add(correlation_key)
 
                 confidence = calculate_confidence(
                     failure_classification=classification,

@@ -358,3 +358,41 @@ def test_correlates_failure_with_multiple_matching_candidates():
         item["causality_confirmed"] is False
         for item in report["correlations"]
     )
+
+def test_duplicate_candidate_records_produce_duplicate_correlations():
+    impact = make_report()
+
+    impact["candidate_tests"].append(
+        impact["candidate_tests"][0].copy()
+    )
+
+    report = correlate_failures(
+        impact,
+        make_verification(),
+    )
+
+    assert report["status"] == "correlated"
+    assert len(report["correlations"]) == 1
+
+def test_preserves_separate_failures_with_same_dependency_path():
+    impact = make_report()
+    verification = make_verification()
+
+    second_failure = make_failure()
+    second_failure["expected"] = "30"
+    second_failure["actual"] = "15"
+
+    verification["changed"]["failures"].append(second_failure)
+
+    report = correlate_failures(impact, verification)
+
+    assert report["status"] == "correlated"
+    assert len(report["correlations"]) == 2
+
+    assert all(
+        item["dependency_path"] == [
+            "test-node",
+            "changed-node",
+        ]
+        for item in report["correlations"]
+    )
