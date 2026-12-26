@@ -233,3 +233,39 @@ def test_correlates_multiple_failures_with_changed_function():
     for correlation in report["correlations"]:
         assert correlation["failure_classification"] == "new_failure"
         assert correlation["causality_confirmed"] is False
+
+
+def test_correlates_failure_through_indirect_dependency_path():
+    impact = make_report()
+
+    impact["graph"]["edges"] = [
+        {
+            "caller": "test-node",
+            "callee": "helper-node",
+        },
+        {
+            "caller": "helper-node",
+            "callee": "changed-node",
+        },
+    ]
+
+    report = correlate_failures(
+        impact,
+        make_verification(),
+    )
+
+    assert report["status"] == "correlated"
+    assert len(report["correlations"]) == 1
+
+    correlation = report["correlations"][0]
+
+    assert correlation["relationship"] == "indirect"
+    assert correlation["dependency_path"] == [
+        "test-node",
+        "helper-node",
+        "changed-node",
+    ]
+    assert correlation["failure_classification"] == "new_failure"
+    assert correlation["causality_confirmed"] is False
+    assert correlation["confidence_score"] == 85
+    assert correlation["confidence_level"] == "high"
