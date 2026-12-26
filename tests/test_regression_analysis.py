@@ -180,3 +180,56 @@ def test_classifies_failure_as_unverified_when_baseline_test_is_missing():
         report["failure_classifications"][0]["classification"]
         == "unverified_failure"
     )
+
+
+def test_correlates_multiple_failures_with_changed_function():
+    impact = make_report()
+
+    second_test_id = "test-checkout-node"
+
+    impact["candidate_tests"].append(
+        {
+            "id": second_test_id,
+            "name": "test_checkout",
+            "qualified_name": "test_checkout",
+            "file": "tests/test_checkout.py",
+            "pytest_node_id": "tests/test_checkout.py::test_checkout",
+        }
+    )
+
+    impact["graph"]["edges"].append(
+        {
+            "caller": second_test_id,
+            "callee": "changed-node",
+        }
+    )
+
+    second_failure = {
+        "test": "test_checkout",
+        "failure_type": "assertion_error",
+        "expected": "20",
+        "actual": "12",
+        "traceback": "tests/test_checkout.py:8: AssertionError",
+    }
+
+    verification = make_verification()
+    verification["changed"]["failures"].append(second_failure)
+
+    report = correlate_failures(impact, verification)
+
+    assert report["status"] == "correlated"
+    assert len(report["correlations"]) == 2
+    assert len(report["unmatched_failures"]) == 0
+
+    correlated_tests = {
+        item["test"] for item in report["correlations"]
+    }
+
+    assert correlated_tests == {
+        "tests/test_pricing.py::test_calculate_total",
+        "tests/test_checkout.py::test_checkout",
+    }
+
+    for correlation in report["correlations"]:
+        assert correlation["failure_classification"] == "new_failure"
+        assert correlation["causality_confirmed"] is False
