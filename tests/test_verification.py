@@ -85,3 +85,5 @@ def test_successful_execution_has_empty_failures(mock_run):
 
     assert report["baseline"]["failures"] == []
     assert report["changed"]["failures"] == []
+    assert report["status"] == "no_new_failure_detected"
+    assert report["regression_detected"] is False
