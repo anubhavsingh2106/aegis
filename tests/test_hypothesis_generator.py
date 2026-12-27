@@ -51,6 +51,20 @@ def make_impact_report():
             }
         ],
         "graph": {
+            "nodes": [
+                {
+                    "id": "tests/test_pricing.py:test_calculate_total:4",
+                    "name": "test_calculate_total",
+                },
+                {
+                    "id": "pricing.py:checkout:5",
+                    "name": "checkout",
+                },
+                {
+                    "id": "pricing.py:calculate_total:1",
+                    "name": "calculate_total",
+                },
+            ],
             "edges": [
                 {
                     "caller": "tests/test_pricing.py:test_calculate_total:4",
@@ -60,7 +74,7 @@ def make_impact_report():
                     "caller": "pricing.py:checkout:5",
                     "callee": "pricing.py:calculate_total:1",
                 },
-            ]
+            ],
         },
     }
 

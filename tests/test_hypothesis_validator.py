@@ -72,6 +72,20 @@ def make_impact_report():
             }
         ],
         "graph": {
+            "nodes": [
+                {
+                    "id": "pricing.py:checkout:5",
+                    "name": "checkout",
+                },
+                {
+                    "id": "pricing.py:calculate_total:1",
+                    "name": "calculate_total",
+                },
+                {
+                    "id": "tests/test_pricing.py:test_calculate_total:4",
+                    "name": "test_calculate_total",
+                },
+            ],
             "edges": [
                 {
                     "caller": "pricing.py:checkout:5",
@@ -81,7 +95,7 @@ def make_impact_report():
                     "caller": "tests/test_pricing.py:test_calculate_total:4",
                     "callee": "pricing.py:calculate_total:1",
                 },
-            ]
+            ],
         },
     }
 
@@ -196,6 +210,58 @@ def test_accepts_correlated_test_as_affected_reference():
 
     assert result[0]["status"] == "valid"
     assert result[0]["errors"] == []
+
+
+def test_rejects_mismatched_regression_correlation_relationship():
+    validator = HypothesisValidator()
+    test_id = "tests/test_pricing.py::test_calculate_total"
+
+    hypothesis = make_hypothesis(
+        affected_function=test_id,
+        evidence_sources=(
+            EvidenceSource(
+                source_type="changed_function",
+                source_id="pricing.py:calculate_total:1",
+                relationship="changed",
+                description="Changed function.",
+            ),
+            EvidenceSource(
+                source_type="regression_correlation",
+                source_id=test_id,
+                relationship="indirect",
+                description="Indirect dependency.",
+            ),
+        ),
+    )
+
+    regression_analysis = {
+        "correlations": [
+            {
+                "test": test_id,
+                "changed_function": {
+                    "id": "pricing.py:calculate_total:1",
+                },
+                "dependency_path": [
+                    "tests/test_pricing.py:test_calculate_total:4",
+                    "pricing.py:calculate_total:1",
+                ],
+                "relationship": "direct",
+            }
+        ]
+    }
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+        regression_analysis,
+    )
+
+    assert result[0]["status"] == "invalid"
+    assert any(
+        "no matching validated correlation" in error
+        for error in result[0]["errors"]
+    )
+    assert result[0]["regression_confirmed"] is False
 
 
 def test_marks_unmatched_evidence_as_unresolved():
@@ -437,6 +503,12 @@ def test_accepts_valid_indirect_dependency():
     validator = HypothesisValidator()
     report = make_impact_report()
 
+    report["graph"]["nodes"].append(
+        {
+            "id": "pricing.py:helper:3",
+            "name": "helper",
+        }
+    )
     report["graph"]["edges"] = [
         {
             "caller": "pricing.py:checkout:5",
@@ -502,6 +574,13 @@ def test_prefers_direct_path_when_indirect_path_also_exists():
 def test_rejects_fabricated_dependency_relationship():
     validator = HypothesisValidator()
     report = make_impact_report()
+
+    report["graph"]["nodes"].append(
+        {
+            "id": "pricing.py:helper:3",
+            "name": "helper",
+        }
+    )
 
     report["graph"]["edges"] = [
         {
@@ -569,6 +648,61 @@ def test_rejects_mismatched_dependency_source_id():
     )
     assert result[0]["regression_confirmed"] is False
 
+
+def test_candidate_test_without_regression_correlation_remains_unresolved():
+    validator = HypothesisValidator()
+    test_id = "tests/test_pricing.py::test_calculate_total"
+
+    hypothesis = make_hypothesis(
+        affected_function=test_id,
+        evidence_sources=(
+            EvidenceSource(
+                source_type="changed_function",
+                source_id="pricing.py:calculate_total:1",
+                relationship="changed",
+                description="Changed function.",
+            ),
+        ),
+    )
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+    )
+
+    assert result[0]["status"] == "unresolved"
+    assert any(
+        "verified regression correlation" in warning
+        for warning in result[0]["warnings"]
+    )
+    assert result[0]["regression_confirmed"] is False
+
+
+def test_missing_changed_function_provenance_remains_unresolved():
+    validator = HypothesisValidator()
+
+    hypothesis = make_hypothesis(
+        evidence_sources=(
+            EvidenceSource(
+                source_type="dependency_graph",
+                source_id="pricing.py:checkout:5",
+                relationship="direct",
+                description="Direct dependency.",
+            ),
+        ),
+    )
+
+    result = validator.validate(
+        [hypothesis],
+        make_impact_report(),
+    )
+
+    assert result[0]["status"] == "unresolved"
+    assert any(
+        "does not identify the changed function" in warning
+        for warning in result[0]["warnings"]
+    )
+    assert result[0]["regression_confirmed"] is False
 
 def test_missing_structured_provenance_remains_unresolved():
     validator = HypothesisValidator()

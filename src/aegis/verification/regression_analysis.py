@@ -1,5 +1,7 @@
+
 import networkx as nx
 
+from aegis.graph.validation import validate_dependency_graph
 from aegis.verification.confidence import calculate_confidence
 
 
@@ -39,60 +41,14 @@ def correlate_failures(
 
     graph_data = impact_report.get("graph", {})
 
-    if not isinstance(graph_data, dict):
-        raise TypeError("graph must be a dictionary")
-
-    nodes = graph_data.get("nodes", [])
-
-    if not isinstance(nodes, list):
-        raise TypeError("graph nodes must be a list")
-
-    valid_node_ids = set()
-
-    for node in nodes:
-        if not isinstance(node, dict):
-            raise TypeError("Every graph node must be a dictionary")
-
-        node_id = node.get("id")
-
-        if not isinstance(node_id, str):
-            raise TypeError("Graph node identifiers must be strings")
-
-        if not node_id:
-            raise ValueError("Graph node identifiers cannot be empty")
-
-        if node_id in valid_node_ids:
-            raise ValueError("Graph node identifiers must be unique")
-
-        valid_node_ids.add(node_id)
-
-    edges = graph_data.get("edges", [])
-
-    if not isinstance(edges, list):
-        raise TypeError("graph edges must be a list")
+    valid_node_ids, edges = validate_dependency_graph(
+        graph_data,
+        strict=True,
+    )
 
     graph = nx.DiGraph()
-
-    for edge in edges:
-        if not isinstance(edge, dict):
-            raise TypeError("Every dependency edge must be a dictionary")
-
-        if "caller" not in edge or "callee" not in edge:
-            raise ValueError("Every dependency edge must contain caller and callee")
-
-        caller = edge["caller"]
-        callee = edge["callee"]
-
-        if not isinstance(caller, str) or not isinstance(callee, str):
-            raise TypeError("Dependency node identifiers must be strings")
-
-        if not caller or not callee:
-            raise ValueError("Dependency node identifiers cannot be empty")
-
-        if caller not in valid_node_ids or callee not in valid_node_ids:
-            raise ValueError("Dependency edge references an unknown graph node")
-
-        graph.add_edge(caller, callee)
+    graph.add_nodes_from(valid_node_ids)
+    graph.add_edges_from(edges)
 
     correlations = []
     unmatched_failures = []

@@ -2,6 +2,7 @@ from collections import deque
 from itertools import pairwise
 
 from aegis.ai.hypotheses import FailureHypothesis
+from aegis.graph.validation import validate_dependency_graph
 
 
 class HypothesisValidator:
@@ -33,13 +34,11 @@ class HypothesisValidator:
                 if caller != current or callee in visited:
                     continue
 
-                next_distance = distance + 1
-
                 if callee == target:
-                    return "direct" if next_distance == 1 else "indirect"
+                    return "direct" if distance == 0 else "indirect"
 
                 visited.add(callee)
-                pending.append((callee, next_distance))
+                pending.append((callee, distance + 1))
 
         return None
 
@@ -47,142 +46,134 @@ class HypothesisValidator:
         self,
         correlation: dict,
         changed_id: str,
-        test_id: str,
-        test_node_id: str,
+        pytest_node_id: str,
+        graph_test_id: str,
         edges: set[tuple[str, str]],
     ) -> bool:
-        changed = correlation.get("changed_function")
-
-        if not isinstance(changed, dict):
+        if not isinstance(correlation, dict):
             return False
 
-        if changed.get("id") != changed_id:
+        changed_function = correlation.get("changed_function")
+
+        if (
+            not isinstance(changed_function, dict)
+            or changed_function.get("id") != changed_id
+        ):
             return False
 
-        if correlation.get("test") != test_node_id:
+        if correlation.get("test") != pytest_node_id:
             return False
 
         path = correlation.get("dependency_path")
 
-        if not isinstance(path, list) or len(path) < 2:
+        if (
+            not isinstance(path, list)
+            or len(path) < 2
+            or path[0] != graph_test_id
+            or path[-1] != changed_id
+            or not all(isinstance(node, str) and node for node in path)
+        ):
             return False
 
-        if not all(isinstance(node, str) and node for node in path):
+        if any(edge not in edges for edge in pairwise(path)):
             return False
 
-        if path[0] != test_id or path[-1] != changed_id:
-            return False
+        expected_relationship = "direct" if len(path) == 2 else "indirect"
 
-        if any((caller, callee) not in edges for caller, callee in pairwise(path)):
-            return False
-
-        expected = "direct" if len(path) == 2 else "indirect"
-
-        return correlation.get("relationship") == expected
+        return correlation.get("relationship") == expected_relationship
 
     def _validate_sources(
         self,
         hypothesis: FailureHypothesis,
         changed_id: str,
         affected_id: str,
-        changed_ids: set[str],
         test_map: dict[str, str],
-        correlations: list[dict],
+        valid_node_ids: set[str],
         edges: set[tuple[str, str]],
+        correlations: list[dict],
     ) -> tuple[list[str], list[str]]:
         errors = []
         warnings = []
 
-        sources = hypothesis.evidence_sources
+        evidence_sources = hypothesis.evidence_sources
 
-        if not sources:
-            warnings.append(
-                "Structured evidence provenance is missing. "
-                "String evidence alone cannot establish provenance."
-            )
+        if not evidence_sources:
+            warnings.append("Hypothesis has no structured evidence provenance.")
             return errors, warnings
 
         source_types = set()
 
-        for source in sources:
+        for source in evidence_sources:
             source_type = source.source_type
             source_id = source.source_id
-            relationship = source.relationship
 
             source_types.add(source_type)
 
             if source_type == "changed_function":
-                if (
-                    source_id != changed_id
-                    or source_id not in changed_ids
-                    or relationship != "changed"
-                ):
+                if source_id != changed_id or source.relationship != "changed":
                     errors.append(
-                        "Changed-function evidence source does not "
-                        "match the trusted impact report."
+                        "Changed function provenance does not match the hypothesis."
                     )
 
             elif source_type == "dependency_graph":
                 if source_id != affected_id:
                     errors.append(
-                        "Dependency evidence source does not match "
-                        "the affected function."
+                        "Dependency graph provenance does not match the affected function."
                     )
                     continue
 
-                expected = self._dependency_relationship(
+                if source_id not in valid_node_ids or changed_id not in valid_node_ids:
+                    warnings.append(
+                        "Dependency graph is missing or contains no verifiable nodes."
+                    )
+                    continue
+
+                relationship = self._dependency_relationship(
                     affected_id,
                     changed_id,
                     edges,
                 )
 
-                if expected is None:
+                if relationship is None:
                     warnings.append(
-                        "Dependency evidence could not be verified "
-                        "against the impact graph."
+                        "Dependency graph provenance does not have a verifiable path."
                     )
-                elif relationship != expected:
+                elif source.relationship != relationship:
                     errors.append(
-                        "Dependency evidence relationship does not "
-                        "match the impact graph."
+                        "Dependency graph provenance relationship does not match "
+                        "the validated graph."
                     )
 
             elif source_type == "regression_correlation":
-                test_id = test_map.get(source_id)
-
-                if test_id is None:
-                    errors.append("Regression evidence references an unknown test.")
+                if source_id not in test_map:
+                    errors.append(
+                        "Regression correlation references an unknown candidate test."
+                    )
                     continue
 
-                matching = [
+                graph_test_id = test_map[source_id]
+
+                matching_correlations = [
                     correlation
                     for correlation in correlations
-                    if isinstance(correlation, dict)
-                    and correlation.get("test") == source_id
-                    and isinstance(correlation.get("changed_function"), dict)
-                    and correlation["changed_function"].get("id") == changed_id
-                ]
-
-                valid = any(
-                    self._valid_correlation(
+                    if self._valid_correlation(
                         correlation,
                         changed_id,
-                        test_id,
                         source_id,
+                        graph_test_id,
                         edges,
                     )
-                    and correlation.get("relationship") == relationship
-                    for correlation in matching
-                )
+                    and correlation.get("relationship") == source.relationship
+                ]
 
-                if not valid:
+                if not matching_correlations:
                     errors.append(
-                        "Regression correlation evidence could not "
-                        "be verified against trusted analysis."
+                        "Regression correlation provenance has no matching "
+                        "validated correlation."
                     )
 
             else:
-                errors.append(f"Unsupported evidence source type: {source_type}")
+                errors.append(f"Unsupported evidence provenance type: {source_type}.")
 
         if "changed_function" not in source_types:
             warnings.append(
@@ -244,30 +235,10 @@ class HypothesisValidator:
 
         graph_data = impact_report.get("graph", {})
 
-        if not isinstance(graph_data, dict):
-            raise TypeError("graph must be a dictionary")
-
-        raw_edges = graph_data.get("edges", [])
-
-        if not isinstance(raw_edges, list):
-            raise TypeError("graph edges must be a list")
-
-        edges = set()
-
-        for edge in raw_edges:
-            if not isinstance(edge, dict):
-                continue
-
-            caller = edge.get("caller")
-            callee = edge.get("callee")
-
-            if (
-                isinstance(caller, str)
-                and caller
-                and isinstance(callee, str)
-                and callee
-            ):
-                edges.add((caller, callee))
+        valid_node_ids, edges = validate_dependency_graph(
+            graph_data,
+            strict=False,
+        )
 
         changed_ids = self._collect_ids(changed_functions)
         affected_ids = self._collect_ids(affected_callers)
@@ -323,12 +294,11 @@ class HypothesisValidator:
                 test_id = test_map[affected_id]
 
                 if not any(
-                    isinstance(correlation, dict)
-                    and self._valid_correlation(
+                    self._valid_correlation(
                         correlation,
                         changed_id,
-                        test_id,
                         affected_id,
+                        test_id,
                         edges,
                     )
                     for correlation in correlations
@@ -342,10 +312,10 @@ class HypothesisValidator:
                 hypothesis,
                 changed_id,
                 affected_id,
-                changed_ids,
                 test_map,
-                correlations,
+                valid_node_ids,
                 edges,
+                correlations,
             )
 
             errors.extend(source_errors)
