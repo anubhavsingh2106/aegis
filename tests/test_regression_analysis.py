@@ -25,12 +25,16 @@ def make_report():
             }
         ],
         "graph": {
+            "nodes": [
+                {"id": test_id, "name": "test_calculate_total"},
+                {"id": changed_id, "name": "calculate_total"},
+            ],
             "edges": [
                 {
                     "caller": test_id,
                     "callee": changed_id,
                 }
-            ]
+            ],
         },
     }
 
@@ -187,6 +191,8 @@ def test_correlates_multiple_failures_with_changed_function():
         }
     )
 
+    impact["graph"]["nodes"].append({"id": second_test_id, "name": "test_checkout"})
+
     impact["graph"]["edges"].append(
         {
             "caller": second_test_id,
@@ -226,6 +232,10 @@ def test_correlates_multiple_failures_with_changed_function():
 def test_correlates_failure_through_indirect_dependency_path():
     impact = make_report()
 
+    impact["graph"]["nodes"].append(
+        {"id": "helper-node", "name": "calculate_via_helper"}
+    )
+
     impact["graph"]["edges"] = [
         {
             "caller": "test-node",
@@ -261,6 +271,14 @@ def test_correlates_failure_through_indirect_dependency_path():
 
 def test_selects_shortest_dependency_path():
     impact = make_report()
+
+    impact["graph"]["nodes"].extend(
+        [
+            {"id": "helper-a", "name": "helper_a"},
+            {"id": "helper-b", "name": "helper_b"},
+            {"id": "helper-c", "name": "helper_c"},
+        ]
+    )
 
     impact["graph"]["edges"] = [
         {
@@ -315,6 +333,10 @@ def test_correlates_failure_with_multiple_matching_candidates():
             "file": "tests/test_pricing.py",
             "pytest_node_id": ("tests/test_pricing.py::test_calculate_total"),
         }
+    )
+
+    impact["graph"]["nodes"].append(
+        {"id": "second-test-node", "name": "test_calculate_total"}
     )
 
     impact["graph"]["edges"].extend(
@@ -464,3 +486,49 @@ def test_rejects_empty_dependency_node_identifiers(edge):
         match="Dependency node identifiers cannot be empty",
     ):
         correlate_failures(impact, make_verification())
+
+
+def test_rejects_edge_with_unknown_caller():
+    impact = make_report()
+    impact["graph"]["edges"] = [{"caller": "unknown-node", "callee": "changed-node"}]
+
+    with pytest.raises(
+        ValueError,
+        match="Dependency edge references an unknown graph node",
+    ):
+        correlate_failures(impact, make_verification())
+
+
+def test_rejects_edge_with_unknown_callee():
+    impact = make_report()
+    impact["graph"]["edges"] = [{"caller": "test-node", "callee": "unknown-node"}]
+
+    with pytest.raises(
+        ValueError,
+        match="Dependency edge references an unknown graph node",
+    ):
+        correlate_failures(impact, make_verification())
+
+
+def test_supports_valid_intermediate_graph_nodes():
+    impact = make_report()
+
+    impact["graph"]["nodes"].append(
+        {"id": "helper-node", "name": "calculate_via_helper"}
+    )
+
+    impact["graph"]["edges"] = [
+        {"caller": "test-node", "callee": "helper-node"},
+        {"caller": "helper-node", "callee": "changed-node"},
+    ]
+
+    report = correlate_failures(impact, make_verification())
+
+    assert report["status"] == "correlated"
+    assert len(report["correlations"]) == 1
+    assert report["correlations"][0]["relationship"] == "indirect"
+    assert report["correlations"][0]["dependency_path"] == [
+        "test-node",
+        "helper-node",
+        "changed-node",
+    ]

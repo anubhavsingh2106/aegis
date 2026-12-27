@@ -1,4 +1,3 @@
-
 import networkx as nx
 
 from aegis.verification.confidence import calculate_confidence
@@ -15,18 +14,12 @@ def _classify_failure(
 
     baseline_failures = baseline.get("failures", [])
 
-    baseline_failed_tests = {
-        item.get("test", "")
-        for item in baseline_failures
-    }
+    baseline_failed_tests = {item.get("test", "") for item in baseline_failures}
 
     if baseline_status == "passed":
         return "new_failure"
 
-    if (
-        baseline_status == "failed"
-        and test_name in baseline_failed_tests
-    ):
+    if baseline_status == "failed" and test_name in baseline_failed_tests:
         return "pre_existing_failure"
 
     return "unverified_failure"
@@ -48,6 +41,30 @@ def correlate_failures(
 
     if not isinstance(graph_data, dict):
         raise TypeError("graph must be a dictionary")
+
+    nodes = graph_data.get("nodes", [])
+
+    if not isinstance(nodes, list):
+        raise TypeError("graph nodes must be a list")
+
+    valid_node_ids = set()
+
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise TypeError("Every graph node must be a dictionary")
+
+        node_id = node.get("id")
+
+        if not isinstance(node_id, str):
+            raise TypeError("Graph node identifiers must be strings")
+
+        if not node_id:
+            raise ValueError("Graph node identifiers cannot be empty")
+
+        if node_id in valid_node_ids:
+            raise ValueError("Graph node identifiers must be unique")
+
+        valid_node_ids.add(node_id)
 
     edges = graph_data.get("edges", [])
 
@@ -71,6 +88,9 @@ def correlate_failures(
 
         if not caller or not callee:
             raise ValueError("Dependency node identifiers cannot be empty")
+
+        if caller not in valid_node_ids or callee not in valid_node_ids:
+            raise ValueError("Dependency edge references an unknown graph node")
 
         graph.add_edge(caller, callee)
 
@@ -132,9 +152,7 @@ def correlate_failures(
                 except nx.NetworkXNoPath:
                     continue
 
-                relationship = (
-                    "direct" if len(path) == 2 else "indirect"
-                )
+                relationship = "direct" if len(path) == 2 else "indirect"
 
                 correlation_key = (
                     candidate["pytest_node_id"],
