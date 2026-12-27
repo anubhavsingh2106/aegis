@@ -532,3 +532,49 @@ def test_supports_valid_intermediate_graph_nodes():
         "helper-node",
         "changed-node",
     ]
+
+
+@pytest.mark.parametrize(
+    ("nodes", "error_type", "error_message"),
+    [
+        (
+            {},
+            TypeError,
+            "graph nodes must be a list",
+        ),
+        (
+            [None],
+            TypeError,
+            "Every graph node must be a dictionary",
+        ),
+        (
+            [{"name": "missing_id"}],
+            TypeError,
+            "Graph node identifiers must be strings",
+        ),
+        (
+            [{"id": 123, "name": "invalid_id"}],
+            TypeError,
+            "Graph node identifiers must be strings",
+        ),
+        (
+            [{"id": "", "name": "empty_id"}],
+            ValueError,
+            "Graph node identifiers cannot be empty",
+        ),
+        (
+            [
+                {"id": "test-node", "name": "first"},
+                {"id": "test-node", "name": "duplicate"},
+            ],
+            ValueError,
+            "Graph node identifiers must be unique",
+        ),
+    ],
+)
+def test_rejects_invalid_graph_nodes(nodes, error_type, error_message):
+    impact = make_report()
+    impact["graph"]["nodes"] = nodes
+
+    with pytest.raises(error_type, match=error_message):
+        correlate_failures(impact, make_verification())
