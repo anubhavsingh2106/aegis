@@ -113,27 +113,44 @@ def build_hypothesis_candidates(
     for changed in changed_functions:
         changed_id = changed.get("id")
 
-        if not changed_id:
+        if not changed_id or changed_id not in graph:
             continue
-
-        linked_tests = []
-
-        for test in candidate_tests:
-            test_id = test.get("id")
-            pytest_node_id = test.get("pytest_node_id")
-
-            if (
-                test_id in graph
-                and changed_id in graph
-                and pytest_node_id
-                and nx.has_path(graph, test_id, changed_id)
-            ):
-                linked_tests.append(pytest_node_id)
 
         for affected in affected_callers:
             affected_id = affected.get("id")
 
-            if not affected_id:
+            if not affected_id or affected_id not in graph:
+                continue
+
+            relationship = _get_dependency_relationship(
+                graph,
+                affected_id,
+                changed_id,
+            )
+
+            if relationship == "unknown":
+                continue
+
+            relevant_tests = []
+
+            for test in candidate_tests:
+                test_id = test.get("id")
+                pytest_node_id = test.get("pytest_node_id")
+
+                if (
+                    not isinstance(test_id, str)
+                    or not isinstance(pytest_node_id, str)
+                    or test_id not in graph
+                    or not nx.has_path(graph, test_id, affected_id)
+                ):
+                    continue
+
+                if (changed_id, pytest_node_id) in correlated_pairs:
+                    continue
+
+                relevant_tests.append(pytest_node_id)
+
+            if not relevant_tests:
                 continue
 
             key = (changed_id, affected_id)
@@ -142,21 +159,6 @@ def build_hypothesis_candidates(
                 continue
 
             seen.add(key)
-
-            relevant_tests = [
-                test_name
-                for test_name in linked_tests
-                if (changed_id, test_name) not in correlated_pairs
-            ]
-
-            if not relevant_tests:
-                continue
-
-            relationship = _get_dependency_relationship(
-                graph,
-                affected_id,
-                changed_id,
-            )
 
             candidates.append(
                 {

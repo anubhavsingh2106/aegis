@@ -301,3 +301,72 @@ def test_ignores_invalid_impact_section_types(field):
     report[field] = "invalid"
 
     assert build_hypothesis_candidates(report) == []
+
+
+def test_rejects_affected_caller_without_dependency_path():
+    report = make_impact_report()
+    report["graph"]["edges"] = [
+        {
+            "caller": "tests/test_pricing.py:test_calculate_total:4",
+            "callee": "pricing.py:calculate_total:1",
+        }
+    ]
+
+    result = build_hypothesis_candidates(report)
+
+    assert result == []
+
+
+def test_only_links_tests_that_reach_the_affected_caller():
+    report = make_impact_report()
+
+    unrelated_test_id = "tests/test_other.py:test_other:10"
+    report["candidate_tests"].append(
+        {
+            "id": unrelated_test_id,
+            "pytest_node_id": "tests/test_other.py::test_other",
+        }
+    )
+    report["graph"]["nodes"].append({"id": unrelated_test_id})
+    report["graph"]["nodes"].append({"id": "pricing.py:other_helper:10"})
+    report["graph"]["edges"].extend(
+        [
+            {
+                "caller": unrelated_test_id,
+                "callee": "pricing.py:other_helper:10",
+            },
+            {
+                "caller": "pricing.py:other_helper:10",
+                "callee": "pricing.py:calculate_total:1",
+            },
+        ]
+    )
+
+    result = build_hypothesis_candidates(report)
+
+    assert len(result) == 1
+    assert result[0]["validation_tests"] == [
+        "tests/test_pricing.py::test_calculate_total"
+    ]
+
+
+def test_accepts_test_reaching_affected_caller_through_indirect_path():
+    report = make_impact_report()
+    report["graph"]["edges"] = [
+        {
+            "caller": "tests/test_pricing.py:test_calculate_total:4",
+            "callee": "pricing.py:checkout:5",
+        },
+        {
+            "caller": "pricing.py:checkout:5",
+            "callee": "pricing.py:calculate_total:1",
+        },
+    ]
+
+    result = build_hypothesis_candidates(report)
+
+    assert len(result) == 1
+    assert result[0]["affected_function"] == "pricing.py:checkout:5"
+    assert result[0]["validation_tests"] == [
+        "tests/test_pricing.py::test_calculate_total"
+    ]
