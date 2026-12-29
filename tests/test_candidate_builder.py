@@ -26,6 +26,11 @@ def make_impact_report():
             }
         ],
         "graph": {
+            "nodes": [
+                {"id": "tests/test_pricing.py:test_calculate_total:4"},
+                {"id": "pricing.py:checkout:5"},
+                {"id": "pricing.py:calculate_total:1"},
+            ],
             "edges": [
                 {
                     "caller": "tests/test_pricing.py:test_calculate_total:4",
@@ -35,7 +40,7 @@ def make_impact_report():
                     "caller": "pricing.py:checkout:5",
                     "callee": "pricing.py:calculate_total:1",
                 },
-            ]
+            ],
         },
     }
 
@@ -229,3 +234,70 @@ def test_ignores_invalid_regression_analysis_container():
 
     assert len(result) == 1
     assert result[0]["affected_function"] == "pricing.py:checkout:5"
+
+
+@pytest.mark.parametrize("impact_report", [None, [], "invalid"])
+def test_returns_empty_for_invalid_impact_report(impact_report):
+    assert build_hypothesis_candidates(impact_report) == []
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "changed_functions",
+        "potentially_affected_callers",
+        "candidate_tests",
+    ],
+)
+def test_ignores_malformed_records_in_impact_sections(field):
+    report = make_impact_report()
+    report[field].append(None)
+    report[field].append({"id": 123})
+
+    result = build_hypothesis_candidates(report)
+
+    assert len(result) == 1
+    assert result[0]["affected_function"] == "pricing.py:checkout:5"
+
+
+@pytest.mark.parametrize(
+    "graph_data",
+    [
+        None,
+        [],
+        {"nodes": [], "edges": None},
+        {
+            "nodes": [
+                {"id": "tests/test_pricing.py:test_calculate_total:4"},
+                {"id": "pricing.py:checkout:5"},
+                {"id": "pricing.py:calculate_total:1"},
+            ],
+            "edges": [
+                {"caller": None, "callee": "pricing.py:checkout:5"},
+                {"caller": "unknown", "callee": "pricing.py:checkout:5"},
+            ],
+        },
+    ],
+)
+def test_invalid_graph_data_does_not_create_impact_hypotheses(graph_data):
+    report = make_impact_report()
+    report["graph"] = graph_data
+
+    result = build_hypothesis_candidates(report)
+
+    assert result == []
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "changed_functions",
+        "potentially_affected_callers",
+        "candidate_tests",
+    ],
+)
+def test_ignores_invalid_impact_section_types(field):
+    report = make_impact_report()
+    report[field] = "invalid"
+
+    assert build_hypothesis_candidates(report) == []

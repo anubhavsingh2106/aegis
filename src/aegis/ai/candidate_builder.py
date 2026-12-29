@@ -1,5 +1,7 @@
 import networkx as nx
 
+from aegis.graph.validation import validate_dependency_graph
+
 
 def _get_dependency_relationship(graph, source, target):
     """Determine whether a dependency path is direct or indirect."""
@@ -44,20 +46,49 @@ def build_hypothesis_candidates(
 ) -> list[dict]:
     """Build evidence-backed hypothesis candidates from Aegis reports."""
 
+    if not isinstance(impact_report, dict):
+        return []
+
     candidates = []
     seen = set()
 
     graph = nx.DiGraph()
 
-    for edge in impact_report.get("graph", {}).get("edges", []):
-        graph.add_edge(edge["caller"], edge["callee"])
+    try:
+        node_ids, edges = validate_dependency_graph(
+            impact_report.get("graph", {}),
+            strict=False,
+        )
+    except (TypeError, ValueError):
+        node_ids, edges = set(), set()
 
-    changed_functions = impact_report.get("changed_functions", [])
-    affected_callers = impact_report.get(
+    graph.add_nodes_from(node_ids)
+    graph.add_edges_from(edges)
+
+    def valid_records(field, required_fields):
+        records = impact_report.get(field, [])
+        if not isinstance(records, list):
+            return []
+
+        return [
+            item
+            for item in records
+            if isinstance(item, dict)
+            and all(
+                isinstance(item.get(key), str) and item[key].strip()
+                for key in required_fields
+            )
+        ]
+
+    changed_functions = valid_records("changed_functions", ("id",))
+    affected_callers = valid_records(
         "potentially_affected_callers",
-        [],
+        ("id",),
     )
-    candidate_tests = impact_report.get("candidate_tests", [])
+    candidate_tests = valid_records(
+        "candidate_tests",
+        ("id", "pytest_node_id"),
+    )
 
     regression_data = (
         regression_analysis if isinstance(regression_analysis, dict) else {}

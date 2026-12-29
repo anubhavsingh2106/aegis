@@ -266,6 +266,11 @@ def test_generated_candidates_reach_provider_only_after_approval(
             }
         ],
         "graph": {
+            "nodes": [
+                {"id": "tests/test_pricing.py:test_calculate_total:4"},
+                {"id": "pricing.py:checkout:5"},
+                {"id": "pricing.py:calculate_total:1"},
+            ],
             "edges": [
                 {
                     "caller": ("tests/test_pricing.py:test_calculate_total:4"),
@@ -275,7 +280,7 @@ def test_generated_candidates_reach_provider_only_after_approval(
                     "caller": "pricing.py:checkout:5",
                     "callee": "pricing.py:calculate_total:1",
                 },
-            ]
+            ],
         },
     }
 
