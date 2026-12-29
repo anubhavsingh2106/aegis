@@ -198,6 +198,7 @@ def test_accepts_correlated_test_as_affected_reference():
                 ],
                 "relationship": "direct",
                 "evidence": "Direct dependency path found.",
+                "failure_classification": "new_failure",
             }
         ]
     }
@@ -258,8 +259,7 @@ def test_rejects_mismatched_regression_correlation_relationship():
 
     assert result[0]["status"] == "invalid"
     assert any(
-        "no matching validated correlation" in error
-        for error in result[0]["errors"]
+        "no matching validated correlation" in error for error in result[0]["errors"]
     )
     assert result[0]["regression_confirmed"] is False
 
@@ -704,6 +704,7 @@ def test_missing_changed_function_provenance_remains_unresolved():
     )
     assert result[0]["regression_confirmed"] is False
 
+
 def test_missing_structured_provenance_remains_unresolved():
     validator = HypothesisValidator()
 
@@ -720,3 +721,71 @@ def test_missing_structured_provenance_remains_unresolved():
     assert result[0]["errors"] == []
     assert result[0]["warnings"]
     assert result[0]["regression_confirmed"] is False
+
+
+@pytest.mark.parametrize(
+    "classification",
+    ["pre_existing_failure", "unverified_failure", None],
+)
+def test_rejects_non_new_regression_correlations(classification):
+    validator = HypothesisValidator()
+
+    correlation = {
+        "failure_classification": classification,
+        "changed_function": {
+            "id": "pricing.py:calculate_total:1",
+        },
+        "test": "tests/test_pricing.py::test_calculate_total",
+        "dependency_path": [
+            "tests/test_pricing.py:test_calculate_total:4",
+            "pricing.py:calculate_total:1",
+        ],
+        "relationship": "direct",
+    }
+
+    result = validator._valid_correlation(
+        correlation,
+        "pricing.py:calculate_total:1",
+        "tests/test_pricing.py::test_calculate_total",
+        "tests/test_pricing.py:test_calculate_total:4",
+        {
+            (
+                "tests/test_pricing.py:test_calculate_total:4",
+                "pricing.py:calculate_total:1",
+            )
+        },
+    )
+
+    assert result is False
+
+
+def test_accepts_new_failure_regression_correlation():
+    validator = HypothesisValidator()
+
+    correlation = {
+        "failure_classification": "new_failure",
+        "changed_function": {
+            "id": "pricing.py:calculate_total:1",
+        },
+        "test": "tests/test_pricing.py::test_calculate_total",
+        "dependency_path": [
+            "tests/test_pricing.py:test_calculate_total:4",
+            "pricing.py:calculate_total:1",
+        ],
+        "relationship": "direct",
+    }
+
+    result = validator._valid_correlation(
+        correlation,
+        "pricing.py:calculate_total:1",
+        "tests/test_pricing.py::test_calculate_total",
+        "tests/test_pricing.py:test_calculate_total:4",
+        {
+            (
+                "tests/test_pricing.py:test_calculate_total:4",
+                "pricing.py:calculate_total:1",
+            )
+        },
+    )
+
+    assert result is True

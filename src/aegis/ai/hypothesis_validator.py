@@ -53,6 +53,9 @@ class HypothesisValidator:
         if not isinstance(correlation, dict):
             return False
 
+        if correlation.get("failure_classification") != "new_failure":
+            return False
+
         changed_function = correlation.get("changed_function")
 
         if (
