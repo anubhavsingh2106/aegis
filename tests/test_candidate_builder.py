@@ -1,3 +1,4 @@
+import pytest
 
 from aegis.ai.candidate_builder import build_hypothesis_candidates
 
@@ -21,9 +22,7 @@ def make_impact_report():
         "candidate_tests": [
             {
                 "id": "tests/test_pricing.py:test_calculate_total:4",
-                "pytest_node_id": (
-                    "tests/test_pricing.py::test_calculate_total"
-                ),
+                "pytest_node_id": ("tests/test_pricing.py::test_calculate_total"),
             }
         ],
         "graph": {
@@ -45,9 +44,7 @@ def test_builds_impact_based_hypothesis():
     result = build_hypothesis_candidates(make_impact_report())
 
     assert len(result) == 1
-    assert result[0]["changed_function"] == (
-        "pricing.py:calculate_total:1"
-    )
+    assert result[0]["changed_function"] == ("pricing.py:calculate_total:1")
     assert result[0]["affected_function"] == "pricing.py:checkout:5"
     assert result[0]["status"] == "unverified"
 
@@ -83,9 +80,7 @@ def test_adds_failure_backed_hypothesis():
         "correlations": [
             {
                 "test": "tests/test_pricing.py::test_calculate_total",
-                "changed_function": {
-                    "id": "pricing.py:calculate_total:1"
-                },
+                "changed_function": {"id": "pricing.py:calculate_total:1"},
                 "relationship": "direct",
                 "failure_classification": "new_failure",
                 "evidence": "Direct dependency path found.",
@@ -112,9 +107,7 @@ def test_does_not_duplicate_failure_and_impact_hypotheses():
         "correlations": [
             {
                 "test": "tests/test_pricing.py::test_calculate_total",
-                "changed_function": {
-                    "id": "pricing.py:calculate_total:1"
-                },
+                "changed_function": {"id": "pricing.py:calculate_total:1"},
                 "relationship": "direct",
                 "failure_classification": "new_failure",
                 "evidence": "Direct dependency path found.",
@@ -133,4 +126,38 @@ def test_does_not_duplicate_failure_and_impact_hypotheses():
 def test_impact_hypothesis_stays_unverified():
     result = build_hypothesis_candidates(make_impact_report())
 
+    assert result[0]["status"] == "unverified"
+
+
+@pytest.mark.parametrize(
+    "classification",
+    ["pre_existing_failure", "unverified_failure"],
+)
+def test_non_new_failures_do_not_create_regression_hypotheses(
+    classification,
+):
+    regression_analysis = {
+        "correlations": [
+            {
+                "test": "tests/test_pricing.py::test_calculate_total",
+                "changed_function": {
+                    "id": "pricing.py:calculate_total:1",
+                },
+                "relationship": "direct",
+                "failure_classification": classification,
+                "evidence": "Test failure correlated with changed code.",
+            }
+        ]
+    }
+
+    result = build_hypothesis_candidates(
+        make_impact_report(),
+        regression_analysis,
+    )
+
+    assert len(result) == 1
+    assert result[0]["affected_function"] == "pricing.py:checkout:5"
+    assert result[0]["validation_tests"] == [
+        "tests/test_pricing.py::test_calculate_total"
+    ]
     assert result[0]["status"] == "unverified"

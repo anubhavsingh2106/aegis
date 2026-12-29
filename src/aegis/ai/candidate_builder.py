@@ -41,7 +41,9 @@ def build_hypothesis_candidates(
             correlation.get("test"),
         )
         for correlation in correlations
-        if correlation.get("changed_function", {}).get("id") and correlation.get("test")
+        if correlation.get("failure_classification") == "new_failure"
+        and correlation.get("changed_function", {}).get("id")
+        and correlation.get("test")
     }
 
     for changed in changed_functions:
@@ -133,6 +135,9 @@ def build_hypothesis_candidates(
             )
 
     for correlation in correlations:
+        if correlation.get("failure_classification") != "new_failure":
+            continue
+
         changed = correlation.get("changed_function", {})
         changed_id = changed.get("id")
         test_name = correlation.get("test")
