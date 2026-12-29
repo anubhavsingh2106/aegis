@@ -12,6 +12,32 @@ def _get_dependency_relationship(graph, source, target):
     return "direct" if len(path) == 2 else "indirect"
 
 
+def _is_valid_regression_correlation(correlation: object) -> bool:
+    """Check whether a regression correlation has the expected structure."""
+
+    if not isinstance(correlation, dict):
+        return False
+
+    changed_function = correlation.get("changed_function")
+    if not isinstance(changed_function, dict):
+        return False
+
+    changed_id = changed_function.get("id")
+    test_name = correlation.get("test")
+    classification = correlation.get("failure_classification")
+
+    return (
+        classification in {"new_failure", "pre_existing_failure", "unverified_failure"}
+        and isinstance(changed_id, str)
+        and bool(changed_id.strip())
+        and isinstance(test_name, str)
+        and bool(test_name.strip())
+        and correlation.get("relationship") in {"direct", "indirect"}
+        and isinstance(correlation.get("evidence"), str)
+        and bool(correlation["evidence"].strip())
+    )
+
+
 def build_hypothesis_candidates(
     impact_report: dict,
     regression_analysis: dict | None = None,
@@ -33,14 +59,21 @@ def build_hypothesis_candidates(
     )
     candidate_tests = impact_report.get("candidate_tests", [])
 
-    correlations = (regression_analysis or {}).get("correlations", [])
+    regression_data = (
+        regression_analysis if isinstance(regression_analysis, dict) else {}
+    )
+    raw_correlations = regression_data.get("correlations", [])
+    correlations = raw_correlations if isinstance(raw_correlations, list) else []
+    valid_correlations = [
+        item for item in correlations if _is_valid_regression_correlation(item)
+    ]
 
     correlated_pairs = {
         (
             correlation.get("changed_function", {}).get("id"),
             correlation.get("test"),
         )
-        for correlation in correlations
+        for correlation in valid_correlations
         if correlation.get("failure_classification") == "new_failure"
         and correlation.get("changed_function", {}).get("id")
         and correlation.get("test")
@@ -134,7 +167,7 @@ def build_hypothesis_candidates(
                 }
             )
 
-    for correlation in correlations:
+    for correlation in valid_correlations:
         if correlation.get("failure_classification") != "new_failure":
             continue
 

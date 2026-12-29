@@ -161,3 +161,71 @@ def test_non_new_failures_do_not_create_regression_hypotheses(
         "tests/test_pricing.py::test_calculate_total"
     ]
     assert result[0]["status"] == "unverified"
+
+
+@pytest.mark.parametrize(
+    "correlation",
+    [
+        None,
+        [],
+        {"changed_function": None},
+        {"changed_function": {"id": 123}},
+        {"changed_function": {"id": "valid"}, "test": None},
+        {
+            "changed_function": {"id": "valid"},
+            "test": "test_example",
+            "failure_classification": "new_failure",
+            "relationship": "unknown",
+            "evidence": "Evidence",
+        },
+        {
+            "changed_function": {"id": "valid"},
+            "test": "test_example",
+            "failure_classification": "new_failure",
+            "relationship": "direct",
+            "evidence": None,
+        },
+        {
+            "changed_function": {"id": "valid"},
+            "test": "test_example",
+            "failure_classification": "invalid",
+            "relationship": "direct",
+            "evidence": "Evidence",
+        },
+    ],
+)
+def test_ignores_malformed_regression_correlations(correlation):
+    regression_analysis = {"correlations": [correlation]}
+
+    result = build_hypothesis_candidates(
+        make_impact_report(),
+        regression_analysis,
+    )
+
+    assert len(result) == 1
+    assert result[0]["affected_function"] == "pricing.py:checkout:5"
+    assert result[0]["validation_tests"] == [
+        "tests/test_pricing.py::test_calculate_total"
+    ]
+    assert result[0]["status"] == "unverified"
+
+
+@pytest.mark.parametrize("correlations", [None, {}, "invalid"])
+def test_ignores_invalid_correlation_collections(correlations):
+    result = build_hypothesis_candidates(
+        make_impact_report(),
+        {"correlations": correlations},
+    )
+
+    assert len(result) == 1
+    assert result[0]["affected_function"] == "pricing.py:checkout:5"
+
+
+def test_ignores_invalid_regression_analysis_container():
+    result = build_hypothesis_candidates(
+        make_impact_report(),
+        ["invalid"],
+    )
+
+    assert len(result) == 1
+    assert result[0]["affected_function"] == "pricing.py:checkout:5"
