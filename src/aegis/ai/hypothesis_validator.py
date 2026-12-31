@@ -105,11 +105,21 @@ class HypothesisValidator:
             return errors, warnings
 
         source_types = set()
+        source_identities = set()
 
         for source in evidence_sources:
             source_type = source.source_type
             source_id = source.source_id
 
+            source_identity = (source_type, source_id)
+
+            if source_identity in source_identities:
+                errors.append(
+                    f"Duplicate evidence provenance source: {source_type}:{source_id}."
+                )
+                continue
+
+            source_identities.add(source_identity)
             source_types.add(source_type)
 
             if source_type == "changed_function":

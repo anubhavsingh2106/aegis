@@ -789,3 +789,60 @@ def test_accepts_new_failure_regression_correlation():
     )
 
     assert result is True
+
+@pytest.mark.parametrize(
+    ("source_type", "source_id", "relationship"),
+    [
+        (
+            "changed_function",
+            "pricing.py:calculate_total:1",
+            "changed",
+        ),
+        (
+            "dependency_graph",
+            "pricing.py:checkout:5",
+            "direct",
+        ),
+        (
+            "regression_correlation",
+            "tests/test_pricing.py::test_calculate_total",
+            "direct",
+        ),
+    ],
+)
+def test_rejects_duplicate_evidence_provenance(
+    source_type,
+    source_id,
+    relationship,
+):
+    validator = HypothesisValidator()
+
+    source = EvidenceSource(
+        source_type=source_type,
+        source_id=source_id,
+        relationship=relationship,
+        description="Evidence source.",
+    )
+
+    duplicate = EvidenceSource(
+        source_type=source_type,
+        source_id=source_id,
+        relationship=relationship,
+        description="Repeated evidence source.",
+    )
+
+    hypothesis = make_hypothesis(
+        evidence_sources=(source, duplicate),
+    )
+
+    errors, _ = validator._validate_sources(
+        hypothesis,
+        "pricing.py:calculate_total:1",
+        "pricing.py:checkout:5",
+        {},
+        set(),
+        set(),
+        [],
+    )
+
+    assert any("Duplicate evidence provenance source" in error for error in errors)
